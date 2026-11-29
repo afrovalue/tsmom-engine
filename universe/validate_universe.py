@@ -2,8 +2,8 @@
 
 Downloads every candidate in candidates.csv, applies history / staleness / liquidity
 screens, then writes:
-    ../instruments.csv                      the signal universe (passing names)
-    ../implementation/contract_specs.csv    execution specs for the same names
+    ../config/instruments.csv               the signal universe (passing names)
+    ../config/contract_specs.csv            execution specs for the same names
     universe_report.md                      what passed, what failed and why
 
 Run on a machine with internet (the cloud sandbox cannot reach Yahoo):
@@ -23,7 +23,8 @@ import numpy as np
 import pandas as pd
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ENGINE = os.path.dirname(HERE)
+sys.path.insert(0, os.path.join(os.path.dirname(HERE), "engine"))
+import paths  # noqa: E402
 
 # A position can reach MAX_UNIT_LEV/N of NAV; we want it to be a modest slice of daily volume.
 # 10% of one day's volume is workable for a MONTHLY-rebalanced book (entries can be worked
@@ -68,7 +69,7 @@ def main():
     # Yahoo fails intermittently on individual tickers. Treating that as "this market does
     # not exist" would silently delete a deep market (it dropped Gold once) — so anything the
     # download missed falls back to the cached history before it is judged.
-    cache_dir = os.path.join(ENGINE, "data_cache")
+    cache_dir = paths.DATA_CACHE
     recovered = []
     if os.path.isdir(cache_dir):
         for t in tickers:
@@ -158,7 +159,7 @@ def main():
 
     # ---- write instruments.csv (signal universe) ----
     inst = keep[["name", "asset_class", "ticker", "source_type", "exec_ticker", "notes"]]
-    inst.to_csv(os.path.join(ENGINE, "instruments.csv"), index=False)
+    inst.to_csv(paths.INSTRUMENTS, index=False)
 
     # ---- write contract_specs.csv (execution) ----
     spec = keep.copy()
@@ -166,7 +167,7 @@ def main():
         {"futures": "futures", "etf": "etf", "fx_spot": "fx"})
     spec = spec[["ticker", "exec_type", "exec_ticker", "multiplier", "price_factor",
                  "unit", "micro_symbol", "micro_multiplier", "notes"]]
-    spec.to_csv(os.path.join(ENGINE, "implementation", "contract_specs.csv"), index=False)
+    spec.to_csv(paths.CONTRACT_SPECS, index=False)
 
     # ---- report ----
     L = [f"# Universe validation — {str(today.date())}", ""]

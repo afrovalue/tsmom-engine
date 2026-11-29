@@ -1,0 +1,272 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TSMOM Engine</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='M1 12 L5 8 L8 10 L15 3' stroke='%232a78d6' stroke-width='2' fill='none'/></svg>">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Serif:wght@600&display=swap">
+<style>
+:root{
+  --paper:#f6f7f9; --surface:#fcfdfe; --raised:#f1f3f6; --ink:#10151b; --ink2:#4d565f; --muted:#8a929b;
+  --grid:#e5e8ec; --border:rgba(16,21,27,.10);
+  --long:#2a78d6; --short:#e34948; --accent:#2a78d6; --ok:#1baf7a;
+  --long-wash:rgba(42,120,214,.10); --short-wash:rgba(227,73,72,.10);
+  --warn:#fab219; --warn-ink:#7a5200; --warn-wash:rgba(250,178,25,.14); --chip:#eceff2;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --paper:#0e1114; --surface:#161a1f; --raised:#1d2228; --ink:#f2f4f6; --ink2:#b8bec6; --muted:#858c94;
+    --grid:#262b31; --border:rgba(255,255,255,.10);
+    --long:#3987e5; --short:#e66767; --accent:#3987e5; --ok:#199e70;
+    --long-wash:rgba(57,135,229,.14); --short-wash:rgba(230,103,103,.14);
+    --warn:#fab219; --warn-ink:#fab219; --warn-wash:rgba(250,178,25,.12); --chip:#20252b;
+  }
+}
+:root[data-theme="dark"]{
+  --paper:#0e1114; --surface:#161a1f; --raised:#1d2228; --ink:#f2f4f6; --ink2:#b8bec6; --muted:#858c94;
+  --grid:#262b31; --border:rgba(255,255,255,.10);
+  --long:#3987e5; --short:#e66767; --accent:#3987e5; --ok:#199e70;
+  --long-wash:rgba(57,135,229,.14); --short-wash:rgba(230,103,103,.14);
+  --warn:#fab219; --warn-ink:#fab219; --warn-wash:rgba(250,178,25,.12); --chip:#20252b;
+}
+*{box-sizing:border-box}
+body{background:var(--paper); color:var(--ink); margin:0;
+  font-family:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif; font-size:14.5px; line-height:1.5;}
+.wrap{max-width:1180px; margin:0 auto; padding:28px 16px 64px;}
+.mono{font-family:"IBM Plex Mono",ui-monospace,monospace;}
+.eyebrow{font-family:"IBM Plex Mono",monospace; font-size:11px; letter-spacing:.14em; text-transform:uppercase; color:var(--muted); margin:0 0 6px;}
+h1{font-family:"IBM Plex Serif",Georgia,serif; font-weight:600; font-size:30px; margin:0 0 4px;}
+h2{font-size:15px; font-weight:600; margin:0 0 12px;}
+.sub{color:var(--ink2); margin:0;}
+header{display:flex; gap:16px; align-items:flex-end; justify-content:space-between; flex-wrap:wrap; margin-bottom:20px;}
+.actions{display:flex; gap:10px; align-items:center; flex-wrap:wrap;}
+button.primary{font:inherit; font-weight:600; background:var(--accent); color:#fff; border:0; border-radius:8px;
+  padding:10px 18px; cursor:pointer; display:inline-flex; gap:8px; align-items:center; min-height:40px;}
+button.primary:hover{filter:brightness(1.08)}
+button.primary:disabled{opacity:.6; cursor:progress}
+.spin{width:14px; height:14px; border:2px solid rgba(255,255,255,.4); border-top-color:#fff; border-radius:50%; animation:sp .8s linear infinite; display:none}
+button.running .spin{display:inline-block}
+@keyframes sp{to{transform:rotate(360deg)}}
+a.btn{color:var(--ink); text-decoration:none; border:1px solid var(--border); background:var(--surface); border-radius:8px; padding:9px 14px; font-weight:500; min-height:40px; display:inline-flex; align-items:center}
+a.btn:hover{background:var(--raised)}
+a.btn[aria-disabled="true"]{opacity:.45; pointer-events:none}
+.banner{border-radius:10px; padding:10px 14px; margin-bottom:16px; display:none; border:1px solid var(--border)}
+.banner.show{display:block}
+.banner.warn{background:var(--warn-wash); color:var(--warn-ink); border-color:transparent}
+.banner.err{background:var(--short-wash); color:var(--short); border-color:transparent}
+.banner.ok{background:var(--long-wash); color:var(--long); border-color:transparent}
+.kpis{display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:12px; margin-bottom:16px;}
+.kpi{background:var(--surface); border:1px solid var(--border); border-radius:12px; padding:14px 16px;}
+.kpi .v{font-size:22px; font-weight:600; font-variant-numeric:tabular-nums; margin-top:2px}
+.kpi .s{color:var(--muted); font-size:12.5px; margin-top:2px}
+.grid2{display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:16px;}
+@media (max-width:760px){ .grid2{grid-template-columns:1fr} }
+.panel{background:var(--surface); border:1px solid var(--border); border-radius:12px; padding:16px;}
+.flip{display:flex; justify-content:space-between; padding:6px 0; border-bottom:1px solid var(--grid)}
+.flip:last-child{border:0}
+.empty{color:var(--muted)}
+.pill{display:inline-block; font-family:"IBM Plex Mono",monospace; font-size:11.5px; font-weight:600; letter-spacing:.04em; padding:2px 8px; border-radius:999px;}
+.L{background:var(--long-wash); color:var(--long)} .S{background:var(--short-wash); color:var(--short)} .F{background:var(--chip); color:var(--muted)}
+.dot{display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:6px; vertical-align:middle}
+table{width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums;}
+th{font-family:"IBM Plex Mono",monospace; font-size:11px; letter-spacing:.08em; text-transform:uppercase; color:var(--muted); font-weight:500; text-align:left; padding:8px 8px; border-bottom:1px solid var(--grid); cursor:pointer; white-space:nowrap; user-select:none}
+th.num, td.num{text-align:right}
+td{padding:7px 8px; border-bottom:1px solid var(--grid); white-space:nowrap}
+tr:hover td{background:var(--raised)}
+.wbar{display:inline-flex; align-items:center; gap:8px; justify-content:flex-end}
+.wbar i{display:inline-block; height:8px; border-radius:2px}
+.tbl-wrap{overflow-x:auto; margin:0 -16px; padding:0 16px}
+.toolbar{display:flex; gap:10px; flex-wrap:wrap; align-items:center; justify-content:space-between; margin-bottom:10px}
+select, input[type=search]{font:inherit; color:var(--ink); background:var(--paper); border:1px solid var(--border); border-radius:8px; padding:7px 10px; min-height:36px}
+.warnmark{color:var(--warn-ink); font-weight:600}
+details{margin-top:16px}
+summary{cursor:pointer; color:var(--ink2); font-weight:500}
+pre{background:var(--raised); border-radius:10px; padding:12px; font-size:12px; overflow:auto; max-height:340px; white-space:pre-wrap}
+.cls-row{display:grid; grid-template-columns:1fr auto auto; gap:12px; padding:6px 0; border-bottom:1px solid var(--grid); align-items:center}
+.cls-row:last-child{border:0}
+footer{margin-top:24px; color:var(--muted); font-size:12.5px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <p class="eyebrow">Time series momentum · MOP (2012)</p>
+      <h1>TSMOM Engine</h1>
+      <p class="sub">Signals as of <b class="mono" id="asof">—</b> · <span id="lastrun">no run recorded</span></p>
+    </div>
+    <div class="actions">
+      <a class="btn" id="lnk-console" href="/pages/console.html" target="_blank">Engine console ↗</a>
+      <a class="btn" id="lnk-backtest" href="/pages/backtest.html" target="_blank">Backtest Lab ↗</a>
+      <button class="primary" id="update"><span class="spin"></span><span id="update-label">Update signals</span></button>
+    </div>
+  </header>
+
+  <div class="banner" id="banner"></div>
+
+  <section class="kpis" id="kpis"></section>
+
+  <section class="grid2">
+    <div class="panel">
+      <h2>12-month signal flips <span class="empty" id="flips-since"></span></h2>
+      <div id="flips"></div>
+    </div>
+    <div class="panel">
+      <h2>Book by asset class</h2>
+      <div id="classes"></div>
+    </div>
+  </section>
+
+  <section class="panel">
+    <div class="toolbar">
+      <h2 style="margin:0">Signals &amp; weights</h2>
+      <div class="actions">
+        <input type="search" id="q" placeholder="Filter instruments" aria-label="Filter instruments">
+        <select id="cls" aria-label="Asset class"><option value="">All classes</option></select>
+      </div>
+    </div>
+    <div class="tbl-wrap">
+      <table>
+        <thead><tr>
+          <th data-k="name">Instrument</th><th data-k="asset_class">Class</th>
+          <th data-k="sig_3m">3m</th><th data-k="sig_6m">6m</th><th data-k="sig_12m">12m</th>
+          <th data-k="agreement" class="num">Agree</th>
+          <th data-k="ret_12m" class="num">12m ret</th><th data-k="strength_z" class="num">Strength</th>
+          <th data-k="exante_vol" class="num">Ex-ante vol</th><th data-k="unit_weight" class="num">Unit wt</th>
+          <th data-k="portfolio_weight" class="num">Port wt</th>
+        </tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+    <details>
+      <summary>Update log</summary>
+      <pre id="log" class="mono">—</pre>
+    </details>
+  </section>
+
+  <footer>
+    <span id="files"></span> Weights are MOP Eq. 5 at a 40% per-instrument vol target, 5× cap, split equally across live instruments.
+    ⚠ marks |strength| &lt; 0.5σ (coin-flip trend). Research code, not investment advice. Data: Yahoo Finance.
+  </footer>
+</div>
+
+<script>
+const $ = s => document.querySelector(s);
+const pct = (x, d=1) => x == null ? "–" : (x*100).toFixed(d) + "%";
+const spct = (x, d=1) => x == null ? "–" : (x>0?"+":"") + (x*100).toFixed(d) + "%";
+const sx = (x, d=2) => x == null ? "" : (x>0?"+":"") + x.toFixed(d) + "×";
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const sig = v => v == null ? '<span class="pill F">–</span>' : v > 0 ? '<span class="pill L">LONG</span>' : v < 0 ? '<span class="pill S">SHORT</span>' : '<span class="pill F">FLAT</span>';
+const when = iso => { if(!iso) return "—"; const d = new Date(iso); return d.toLocaleString(undefined,{month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"}); };
+
+let S = null, sortK = "portfolio_weight", sortDir = -1, polling = null, wasRunning = false;
+
+function banner(kind, html){ const b = $("#banner"); b.className = "banner" + (kind ? " show " + kind : ""); b.innerHTML = html || ""; }
+
+function renderKpis(){
+  const s = S.summary, st = S.status || {}, sc = S.schedule || {};
+  const audit = st.audit;
+  const k = [
+    ["Live instruments", s ? `${s.live}<span class="empty" style="font-size:14px"> / ${s.total}</span>` : "–", s ? `${s.long} long · ${s.short} short` : ""],
+    ["Net exposure", s ? sx(s.net) : "–", "of NAV"],
+    ["Gross exposure", s ? (s.gross).toFixed(2) + "×" : "–", s && s.weak ? `${s.weak} weak signals ⚠` : "no weak signals"],
+    ["Audit", audit ? (audit.ok ? `<span style="color:var(--ok)">Pass</span>` : `<span style="color:var(--short)">Fail</span>`) : "–", audit ? audit.summary : "runs after each update"],
+    ["Scheduled run", sc.installed ? when(sc.next) : "Off", sc.installed ? sc.text : (sc.cron ? "old cron job (skips if asleep)" : "python app/scheduler.py install")],
+  ];
+  $("#kpis").innerHTML = k.map(([l,v,s2]) => `<div class="kpi"><div class="eyebrow">${l}</div><div class="v">${v}</div><div class="s">${s2}</div></div>`).join("");
+}
+
+function renderFlips(){
+  $("#flips-since").textContent = S.prev_asof ? `since ${S.prev_asof}` : "";
+  $("#flips").innerHTML = S.flips.length
+    ? S.flips.map(f => `<div class="flip"><span>${esc(f.name)}</span><span>${sig(f.from)} → ${sig(f.to)}</span></div>`).join("")
+    : `<p class="empty" style="margin:0">${S.prev_asof ? "No flips since the previous run." : "No previous run to compare."}</p>`;
+}
+
+function renderClasses(){
+  const bc = S.summary ? S.summary.by_class : [];
+  const max = Math.max(...bc.map(c => Math.abs(c.net)), 0.01);
+  $("#classes").innerHTML = bc.map(c => {
+    const w = Math.round(Math.abs(c.net)/max*80);
+    return `<div class="cls-row"><span>${esc(c.asset_class)} <span class="empty">· ${c.long}L / ${c.short}S</span></span>
+      <span class="wbar"><i style="width:${w}px;background:${c.net>=0?"var(--long)":"var(--short)"}"></i></span>
+      <span class="mono" style="min-width:64px;text-align:right">${sx(c.net)}</span></div>`;
+  }).join("") || '<p class="empty">No live positions.</p>';
+}
+
+function renderRows(){
+  const q = $("#q").value.toLowerCase(), cls = $("#cls").value;
+  let rows = S.rows.filter(r => (!cls || r.asset_class === cls) && (!q || (r.name + " " + r.ticker).toLowerCase().includes(q)));
+  rows.sort((a,b) => {
+    let x = a[sortK], y = b[sortK];
+    if (sortK === "portfolio_weight" || sortK === "unit_weight") { x = x==null?null:Math.abs(x); y = y==null?null:Math.abs(y); }
+    if (x == null) return 1; if (y == null) return -1;
+    return (typeof x === "string" ? x.localeCompare(y) : x - y) * sortDir;
+  });
+  const maxW = Math.max(...S.rows.map(r => Math.abs(r.portfolio_weight || 0)), 1e-9);
+  $("#rows").innerHTML = rows.map(r => {
+    const w = r.portfolio_weight, bw = w == null ? 0 : Math.round(Math.abs(w)/maxW*60);
+    const nohist = r.ret_12m == null;
+    return `<tr>
+      <td>${esc(r.name)}${r.stale ? ' <span class="warnmark" title="price older than 7 days — excluded">⚠ stale</span>' : ""} <span class="empty mono" style="font-size:12px">${esc(r.ticker)}</span></td>
+      <td>${esc(r.asset_class)}</td>
+      <td>${sig(r.sig_3m)}</td><td>${sig(r.sig_6m)}</td><td>${sig(r.sig_12m)}</td>
+      <td class="num">${nohist ? "–" : r.agreement + "/2"}</td>
+      <td class="num">${nohist ? '<span class="empty">no history</span>' : spct(r.ret_12m)}</td>
+      <td class="num">${r.strength_z == null ? "–" : (r.strength_z>0?"+":"") + r.strength_z.toFixed(2) + "σ"}${r.weak ? ' <span class="warnmark" title="coin-flip trend">⚠</span>' : ""}</td>
+      <td class="num">${pct(r.exante_vol)}</td>
+      <td class="num">${sx(r.unit_weight)}</td>
+      <td class="num"><span class="wbar"><i style="width:${bw}px;background:${w>=0?"var(--long)":"var(--short)"}"></i><span class="mono">${w == null ? "" : (w>0?"+":"") + w.toFixed(3) + "×"}</span></span></td>
+    </tr>`;
+  }).join("");
+  document.querySelectorAll("th").forEach(th => th.textContent = th.textContent.replace(/ [▲▼]$/, "") + (th.dataset.k === sortK ? (sortDir > 0 ? " ▲" : " ▼") : ""));
+}
+
+function renderStatus(){
+  const st = S.status || {}, btn = $("#update");
+  $("#asof").textContent = S.asof || "—";
+  $("#lastrun").textContent = st.last_success ? `last updated ${when(st.last_success)}${st.source ? " (" + st.source + ")" : ""}` : "no update recorded yet";
+  btn.disabled = S.running; btn.classList.toggle("running", S.running);
+  $("#update-label").textContent = S.running ? "Updating…" : "Update signals";
+  $("#lnk-console").setAttribute("aria-disabled", !S.has_console);
+  $("#lnk-backtest").setAttribute("aria-disabled", !S.has_backtest);
+  $("#files").innerHTML = S.asof ? `<a href="/signals/${S.report}" target="_blank">Markdown report</a> · <a href="/signals/${S.csv}" download>Signals CSV</a> · ` : "";
+  $("#log").textContent = (S.log || []).join("") || "No updates logged yet.";
+
+  if (S.running) banner("ok", `Downloading prices from Yahoo and rebuilding signals… started ${when(st.started)}.`);
+  else if (st.state === "error") banner("err", `<b>Last update failed</b> (${when(st.finished)}): ${esc(st.error)}. Open the update log below for details.`);
+  else if (st.audit && !st.audit.ok) banner("err", `<b>Audit failed after the last update:</b> ${esc(st.audit.failures.join("; "))}`);
+  else if (S.data_behind) banner("warn", `Signals are behind: last data is ${S.asof}, but the ${S.expected_asof} month-end has closed. Click <b>Update signals</b> to refresh.`);
+  else if (wasRunning && st.state === "ok") banner("ok", `Updated in ${st.duration_s}s — signals now as of ${S.asof}.${st.warnings && st.warnings.length ? " " + st.warnings.length + " download warning(s), see log." : ""}`);
+  else banner(null);
+}
+
+async function load(){
+  const r = await fetch("/api/state", {cache:"no-store"});
+  S = await r.json();
+  const classes = [...new Set(S.rows.map(r => r.asset_class))].sort();
+  const sel = $("#cls"), cur = sel.value;
+  sel.innerHTML = '<option value="">All classes</option>' + classes.map(c => `<option${c===cur?" selected":""}>${esc(c)}</option>`).join("");
+  renderStatus(); renderKpis(); renderFlips(); renderClasses(); renderRows();
+  if (S.running && !polling) { wasRunning = true; polling = setInterval(load, 1500); }
+  if (!S.running && polling) { clearInterval(polling); polling = null; }
+}
+
+$("#update").addEventListener("click", async () => {
+  const r = await fetch("/api/update", {method:"POST"});
+  if (r.status === 409) banner("warn", "An update is already running.");
+  wasRunning = true;
+  await load();
+  if (!polling) polling = setInterval(load, 1500);
+});
+$("#q").addEventListener("input", renderRows);
+$("#cls").addEventListener("change", renderRows);
+document.querySelectorAll("th").forEach(th => th.addEventListener("click", () => {
+  const k = th.dataset.k; sortDir = sortK === k ? -sortDir : (typeof S.rows[0]?.[k] === "string" ? 1 : -1); sortK = k; renderRows();
+}));
+load().catch(e => banner("err", "Could not reach the local server: " + esc(e.message)));
+setInterval(() => { if (!polling) load().catch(()=>{}); }, 60000);
+</script>
+</body>
+</html>

@@ -6,11 +6,11 @@ Time series momentum signal engine per Moskowitz, Ooi & Pedersen (2012), *Time S
 
 `universe/candidates.csv` is the full candidate list — every sleeve in AQR's *Trends Everywhere*
 table that a fund of this size can actually reach, via listed futures, US-listed ETFs, or FX
-forwards. `universe/validate_universe.py` screens them and regenerates `instruments.csv` and
-`implementation/contract_specs.csv`:
+forwards. `universe/validate_universe.py` screens them and regenerates `config/instruments.csv` and
+`config/contract_specs.csv`:
 
 ```bash
-python universe/validate_universe.py --nav 10000000   # then: python run.py --mode yahoo
+python universe/validate_universe.py --nav 10000000   # then: python engine/update.py
 ```
 
 The screen rejects anything with too little history, a stale price, or too little daily volume
@@ -67,12 +67,29 @@ survives — WTI's +37.7% rebound on 2020-04-22 is kept. Remaining daily returns
 4. **Weights** (Eq. 5): `w = sign(r_12m) × vol_target / σ` per instrument (default 40%, the paper's number), split equally across live instruments. Gross/net exposure and sleeve tilts are summarized in the report.
 5. **Backtest fingerprint**: TSMOM(3/6/12, h=1) Sharpe, vol, hit-rate — sanity-checks each run against the paper's known behavior.
 
-## Files
+## Layout
 
-- `instruments.csv` — the universe: name, class, Yahoo futures ticker, ETF proxy. Edit freely; the engine picks up changes on the next run.
-- `tsmom.py` — core math (data prep, EWMA vol, signals, sizing, backtest).
-- `report.py` — renders the markdown report + signals CSV into `reports/`.
-- `run.py` — orchestrator.
+```
+start.command / stop.command   open the dashboard / stop its server
+config/        instruments.csv (the universe — edit freely) and contract_specs.csv (execution)
+engine/        tsmom.py (core maths) · report.py · run.py (pipeline) · update.py (the job the
+               button and schedule run) · paths.py (every file location, in one place)
+app/           server.py + dashboard.html (local dashboard) · scheduler.py (launchd schedule)
+analytics/     interactive pages (console/backtest templates + shared console_core.js),
+               deck builder, rebalance study
+implementation/implement.py    weights → dollars, contracts and shares for a given NAV
+universe/      candidate list and the screen that regenerates config/
+tests/         test_engine.py (synthetic maths) · audit.py (26 checks on the real cache)
+data_cache/    one price CSV per ticker (not in git; filled by the first Yahoo run)
+reports/
+  signals/     dated signals_<date>.csv + tsmom_report_<date>.md — the history
+  pages/       console.html, backtest.html — rebuilt by every update
+  implementation/  positions and blotters from implement.py (not in git)
+  logs/        update.log, last_run.json, app/schedule logs (not in git)
+```
+
+## Tests
+
 - `tests/audit.py` — **adversarial audit against the real cache** (26 checks): look-ahead in the
   vol estimate, in the signal, and in the whole backtest (including a randomised-future control);
   bad-print removal; roll-splice artefacts; staleness and history coverage; weight/cap integrity;
@@ -84,18 +101,44 @@ survives — WTI's +37.7% rebound on 2020-04-22 is kept. Remaining daily returns
 
 ```bash
 pip install pandas numpy yfinance
-python run.py --mode yahoo             # live: downloads from Yahoo, caches to data_cache/
-python run.py --mode csv               # offline: reads data_cache/*.csv
-python run.py --mode yahoo --vol-target 0.20   # gentler sizing
+python engine/update.py                # full refresh: Yahoo download, pipeline, audit, logged
+python engine/run.py --mode yahoo      # pipeline only: downloads from Yahoo, caches to data_cache/
+python engine/run.py --mode csv        # offline: reads data_cache/*.csv
+python engine/run.py --mode yahoo --vol-target 0.20   # gentler sizing
 python tests/test_engine.py            # validate the math on synthetic series
 python tests/audit.py                  # audit the real cache (look-ahead, splices, config)
 ```
-you must run python run.py --mode yahoo first. tests/audit.py needs the cache, and the cache won't be in the repo.
+You must run a Yahoo update first: tests/audit.py needs the cache, and the cache won't be in the repo.
 CSV mode expects one file per ticker in `data_cache/`, columns `Date,Close` (extra columns fine; Stooq exports work as-is). Naming: `=` → `_`, leading `^` → `IDX_` (e.g. `CL=F` → `CL_F.csv`, `^GDAXI` → `IDX_GDAXI.csv`). A `--mode yahoo` run refreshes this cache automatically, so the engine keeps working offline afterwards.
+
+## Dashboard, Update button and scheduled run
+
+```bash
+./start.command                 # or double-click it in Finder: starts the server, opens the browser
+./stop.command                  # stops the server (the schedule keeps running without it)
+python app/scheduler.py install # scheduled update: 1st of each month at 08:00
+python app/scheduler.py status
+```
+
+`start.command` launches `app/server.py` (stdlib only, http://127.0.0.1:8765, local-only) and opens
+the dashboard: latest signals and weights for every instrument (sortable, filterable), net/gross
+exposure, the book by asset class, 12-month flips since the previous run, the audit result, and
+links to the local Engine console, Backtest Lab, markdown report and signals CSV. It warns when
+the data predates the last completed month-end.
+
+**Update signals** runs `engine/update.py`: full Yahoo download → signals, weights, report and both
+interactive pages → `tests/audit.py`, about 15 seconds. The schedule runs exactly the same job,
+and a lock means a scheduled run and a button press can never race on the cache. Outcome goes to
+`reports/logs/last_run.json`, full output to `reports/logs/update.log`.
+
+The schedule is a **launchd agent** (`~/Library/LaunchAgents/com.tsmom.update.plist`), not
+cron: cron skips a run if the Mac is asleep at that minute, launchd runs it on wake. Other cadences:
+`--cadence weekly|weekdays|daily --hour 18`. Monthly matches the paper's month-end rebalance;
+running mid-month gives an intra-month read of the signal from the partial month.
 
 ## The two interactive tools
 
-Both are published pages that **recompute themselves live**. Rather than baking in one vol
+Both are local pages (`reports/pages/`, linked from the dashboard) that **recompute themselves live**. Rather than baking in one vol
 target and leverage cap, `analytics/build_console.py` ships the raw monthly series — the
 cumulative excess-return index and the EWMA vol for every instrument, plus the correlation
 matrix — and the pages rebuild signals, weights, the backtest and the risk decomposition in the
@@ -104,8 +147,7 @@ browser for whatever parameters you choose. The shared maths lives once in
 apart.
 
 ### TSMOM Engine — signals, risk and orders on one row
-**https://claude.ai/code/artifact/95623fc9-2425-44ca-ac03-dfb5e0bf0852**
-(`TSMOM Engine.webloc`; offline copy `reports/console.html`)
+(`reports/pages/console.html`)
 
 Signal horizon, vol target, leverage cap, deadband and NAV drive everything at once: change any
 of them and the positions, the ex-ante risk and the executable orders all move together. Shows
@@ -115,8 +157,7 @@ or FX forward notional). Trailing returns within ±3% of zero are flagged ⚠ �
 columns *and* in the order rows, so you can see when you are about to trade on a coin flip.
 
 ### Backtest Lab — the same parameters, run through history
-**https://claude.ai/code/artifact/de34c7ab-986a-4d1d-866f-c6a97d5a527a**
-(`TSMOM Backtest Lab.webloc`; offline copy `reports/backtest.html`)
+(`reports/pages/backtest.html`)
 
 The full backtest rebuilt on every control change (~60ms), with each statistic shown against the
 paper's own defaults so a change reads as a delta rather than a bare number. Includes a sweep of
@@ -125,7 +166,7 @@ constraint helps or hurts.
 
 **Two reference points, not one.** MOP Eq. 5 is **uncapped** — the "Paper (uncapped)" preset is
 the paper as written, and every "vs paper" delta measures against it. The "Engine default (5×)"
-preset is what `run.py` and the reports use, because uncapped sizing demands 30×+ on 2Y notes.
+preset is what `engine/run.py` and the reports use, because uncapped sizing demands 30×+ on 2Y notes.
 Which is better is an empirical question the Lab answers directly.
 
 **The deadband is not in the paper.** MOP is pure sign — any positive trailing return is a full
@@ -149,9 +190,9 @@ python implementation/implement.py --nav 250000 --micros  # micro contracts wher
 python implementation/implement.py --nav 2000000 --scale 0.5  # halve all weights
 ```
 
-It reads `implementation/contract_specs.csv` (multipliers and quote conventions per
+It reads `config/contract_specs.csv` (multipliers and quote conventions per
 contract — edit if you trade different instruments), prices from `data_cache/`, and writes
-`positions_<date>.csv` plus a readable `implementation_<date>.md` showing target vs filled
+`reports/implementation/positions_<date>.csv` plus a readable `implementation_<date>.md` showing target vs filled
 dollars per instrument, futures contract counts, ETF share counts, and the rounding gaps.
 It flags positions that round to zero contracts (small NAVs can't fill the paper's granular
 weights — use `--micros`, more NAV, or accept omissions) and reports achieved net/gross vs
@@ -204,7 +245,7 @@ and `analytics/build_deck.js` renders the slides from it (needs `pptxgenjs`), so
 the engine cannot drift:
 
 ```bash
-python3 analytics/build_deck_data.py --engine . --out reports/deck_data.json
-node analytics/build_deck.js          # run it beside a copy of deck_data.json
+python3 analytics/build_deck_data.py   # writes analytics/deck_data.json
+node analytics/build_deck.js           # reads deck_data.json beside it
 ```
 this is research code, not investment advice, and that the data comes from Yahoo Finance

@@ -25,8 +25,8 @@ import numpy as np
 import pandas as pd
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ENGINE = os.path.dirname(HERE)
-sys.path.insert(0, ENGINE)
+sys.path.insert(0, os.path.join(os.path.dirname(HERE), "engine"))
+import paths  # noqa: E402
 import tsmom  # noqa: E402
 
 TBILL = 0.04
@@ -234,14 +234,14 @@ def main():
 
     # ---------------------------------------------------------------- 8 config coherence
     print("\n8. Configuration coherence")
-    spec_path = os.path.join(ENGINE, "implementation", "contract_specs.csv")
+    spec_path = paths.CONTRACT_SPECS
     specs = pd.read_csv(spec_path)
     missing_spec = sorted(set(ins["ticker"]) - set(specs["ticker"]))
     check("every instrument has an execution spec", not missing_spec, ", ".join(missing_spec))
     orphan_spec = sorted(set(specs["ticker"]) - set(ins["ticker"]))
     check("no orphaned execution specs", not orphan_spec, ", ".join(orphan_spec))
     # a cache file that exists but holds no rows means a failed download overwrote history
-    cache_dir0 = os.path.join(ENGINE, "data_cache")
+    cache_dir0 = paths.DATA_CACHE
     hollow = []
     for f in sorted(os.listdir(cache_dir0)):
         if not f.endswith(".csv"):
@@ -257,7 +257,7 @@ def main():
     missing_px = sorted(set(ins["ticker"]) - set(px.columns))
     check("every instrument has cached prices", not missing_px, ", ".join(missing_px))
     need = set(ins["ticker"]) | set(specs.loc[specs.exec_type != "fx", "exec_ticker"].dropna())
-    cache_dir = os.path.join(ENGINE, "data_cache")
+    cache_dir = paths.DATA_CACHE
     have = {f[:-4] for f in os.listdir(cache_dir) if f.endswith(".csv")}
     def fname(t):
         return ("IDX_" + t[1:]) if t.startswith("^") else t.replace("=", "_")

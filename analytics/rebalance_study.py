@@ -94,16 +94,17 @@ def run(r: pd.DataFrame, vol: pd.DataFrame, midx: pd.DataFrame, step: int,
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--engine", default=os.path.expanduser("~/Downloads/TS_MOM/tsmom_engine"))
+    ap.add_argument("--engine", default=os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                    help="repo root (default: this checkout)")
     ap.add_argument("--spread-bps", type=float, default=8.0,
                     help="round-trip transaction cost on turnover, in bps of notional")
     ap.add_argument("--cap", type=float, default=None, help="leverage cap (default uncapped)")
     args = ap.parse_args()
 
-    sys.path.insert(0, args.engine)
+    sys.path.insert(0, os.path.join(args.engine, "engine"))
     import tsmom
 
-    ins = tsmom.load_instruments(os.path.join(args.engine, "instruments.csv"))
+    ins = tsmom.load_instruments(os.path.join(args.engine, "config", "instruments.csv"))
     px = tsmom.load_csv_cache(os.path.join(args.engine, "data_cache"))
     px = px[[c for c in px.columns if c in set(ins["ticker"])]]
     r = tsmom.excess_returns(px, ins, TBILL)

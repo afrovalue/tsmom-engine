@@ -21,6 +21,8 @@ import os
 import numpy as np
 import pandas as pd
 
+import paths
+
 # ----------------------------------------------------------------------------- params
 TRADING_DAYS = 261          # annualization used in the paper
 EWMA_COM = 60               # center of mass (days) => delta = 60/61
@@ -35,7 +37,6 @@ CLIP_DAILY_CRYPTO = 0.50    # crypto really does move this much; only clip true 
 MAX_UNIT_LEV = 5.0          # cap on 40%/sigma per instrument (paper is uncapped:
                             # 2Y notes at ~1% vol would demand 30x+ leverage)
 
-HERE = os.path.dirname(os.path.abspath(__file__))
 
 try:  # pandas >= 2.2 uses "ME" for month-end; older versions use "M"
     pd.tseries.frequencies.to_offset("ME")
@@ -44,12 +45,20 @@ except ValueError:
     MONTH_END = "M"
 
 
+def last_session(px: pd.DataFrame) -> pd.Timestamp:
+    """Last weekday in the price grid — the run's as-of date. Crypto futures and some FX
+    pairs print Saturday/Sunday quotes, but returns are computed on weekdays only, so a
+    weekend row must not become the label of the run."""
+    wk = px.index[px.index.dayofweek < 5]
+    return wk[-1] if len(wk) else px.index[-1]
+
+
 # ----------------------------------------------------------------------------- universe
 def load_instruments(path: str | None = None) -> pd.DataFrame:
     """Load the signal universe. Supports the current schema
     (name, asset_class, ticker, source_type, exec_ticker, notes) and the original one
     (name, asset_class, yahoo_futures, etf_proxy, preferred_source, notes)."""
-    df = pd.read_csv(path or os.path.join(HERE, "instruments.csv"))
+    df = pd.read_csv(path or paths.INSTRUMENTS)
     if "source_type" not in df.columns:                      # legacy schema
         df["ticker"] = np.where(
             (df["preferred_source"] == "etf") | df["yahoo_futures"].isna(),
@@ -80,7 +89,7 @@ def load_csv_cache(cache_dir: str | None = None) -> pd.DataFrame:
     File name = ticker with '=' -> '_' and '^' -> '' (e.g. CL=F -> CL_F.csv).
     Stooq exports (Date,Open,High,Low,Close,Volume) work as-is.
     """
-    cache_dir = cache_dir or os.path.join(HERE, "data_cache")
+    cache_dir = cache_dir or paths.DATA_CACHE
     out = {}
     for fn in sorted(os.listdir(cache_dir)):
         if not fn.lower().endswith(".csv"):
@@ -89,7 +98,8 @@ def load_csv_cache(cache_dir: str | None = None) -> pd.DataFrame:
         if t.startswith("IDX_"):
             t = "^" + t[4:]
         t = t.replace("_F", "=F").replace("_X", "=X")
-        s = pd.read_csv(os.path.join(cache_dir, fn))
+        s = pd.read_csv(os.path.join(cache_dir, fn),
+                        usecols=lambda c: c.strip().title() in ("Date", "Close"))
         s.columns = [c.strip().title() for c in s.columns]
         s["Date"] = pd.to_datetime(s["Date"])
         out[t] = s.set_index("Date")["Close"].astype(float)
@@ -109,18 +119,13 @@ def despike(px: pd.DataFrame, cls: dict | None = None) -> pd.DataFrame:
     A point is bad only if it is far from the CENTRED rolling median: a genuine jump that
     holds drags the median with it and survives; a spike that reverts does not.
     """
-    out = px.copy()
-    for c in out.columns:
-        s = out[c]
-        if s.notna().sum() < 20:
-            continue
-        med = s.rolling(5, center=True, min_periods=3).median()
-        ratio = s / med
-        crypto = (cls or {}).get(c) == "Crypto"
-        hi, lo = (3.0, 1 / 3.0) if crypto else (1.6, 1 / 1.6)
-        bad = (ratio > hi) | (ratio < lo)
-        if bad.any():
-            out.loc[bad.fillna(False), c] = np.nan
+    med = px.rolling(5, center=True, min_periods=3).median()
+    ratio = px / med
+    crypto = pd.Series([(cls or {}).get(c) == "Crypto" for c in px.columns], index=px.columns)
+    hi = pd.Series(np.where(crypto, 3.0, 1.6), index=px.columns)
+    bad = ratio.gt(hi, axis=1) | ratio.lt(1.0 / hi, axis=1)
+    bad.loc[:, px.notna().sum() < 20] = False           # too short to judge
+    out = px.mask(bad)
     return out
 
 
@@ -149,24 +154,20 @@ def excess_returns(px: pd.DataFrame, instruments: pd.DataFrame,
     cls = dict(zip(instruments["ticker"], instruments["asset_class"]))
     px = px.loc[px.index.dayofweek < 5]
     px = despike(px.where(px > 0), cls)
-    r = pd.DataFrame(index=px.index, columns=px.columns, dtype=float)
-    for c in px.columns:
-        s = px[c].dropna()
-        r[c] = s.pct_change().reindex(px.index)
-    for c in r.columns:
-        cap = CLIP_DAILY_CRYPTO if cls.get(c) == "Crypto" else CLIP_DAILY
-        r[c] = r[c].clip(-cap, cap)
+    # forward-filling then differencing == return between consecutive valid prices;
+    # masking back to the valid rows keeps the grid exactly as the per-column version did
+    r = px.ffill().pct_change(fill_method=None).where(px.notna())
+    cap = pd.Series([CLIP_DAILY_CRYPTO if cls.get(c) == "Crypto" else CLIP_DAILY
+                     for c in r.columns], index=r.columns)
+    r = r.clip(lower=-cap, upper=cap, axis=1)
     is_excess = dict(zip(instruments["ticker"], instruments["is_excess"]))
-    if np.isscalar(tbill_annual):
-        rf_daily = float(tbill_annual) / TRADING_DAYS
-        for c in r.columns:
-            if not is_excess.get(c, True):
-                r[c] = r[c] - rf_daily
-    else:
-        rf_daily = (tbill_annual.reindex(r.index).ffill() / TRADING_DAYS).fillna(0.0)
-        for c in r.columns:
-            if not is_excess.get(c, True):
-                r[c] = r[c] - rf_daily
+    cash = [c for c in r.columns if not is_excess.get(c, True)]
+    if cash:
+        if np.isscalar(tbill_annual):
+            r[cash] = r[cash] - float(tbill_annual) / TRADING_DAYS
+        else:
+            rf_daily = (tbill_annual.reindex(r.index).ffill() / TRADING_DAYS).fillna(0.0)
+            r[cash] = r[cash].sub(rf_daily, axis=0)
     return r
 
 
@@ -249,9 +250,11 @@ def backtest(daily_ret: pd.DataFrame, lookbacks=LOOKBACKS,
 
 # ----------------------------------------------------------------------------- current snapshot
 def current_snapshot(px: pd.DataFrame, instruments: pd.DataFrame,
-                     tbill_annual=0.0, vol_target: float = VOL_TARGET) -> pd.DataFrame:
-    """Today's signal table: 3/6/12m signs, agreement, ex-ante vol, weights."""
-    r = excess_returns(px, instruments, tbill_annual)
+                     tbill_annual=0.0, vol_target: float = VOL_TARGET,
+                     returns: pd.DataFrame | None = None) -> pd.DataFrame:
+    """Today's signal table: 3/6/12m signs, agreement, ex-ante vol, weights.
+    Pass `returns` (from excess_returns) to skip recomputing them."""
+    r = returns if returns is not None else excess_returns(px, instruments, tbill_annual)
     m_idx = monthly_index(r)
     sigs = momentum_signals(m_idx)
     sig_d = ewma_vol(r).shift(1)

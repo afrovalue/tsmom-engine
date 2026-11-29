@@ -14,8 +14,8 @@ Everything downstream follows from those:
     leverage                  = min(vol_target / vol, cap)
     weight                    = signal * leverage / N
 
-Writes ../reports/console_data.json plus the two rendered pages.
-Called by run.py; standalone:  python analytics/build_console.py
+Writes reports/pages/console_data.json plus the two rendered pages.
+Called by engine/run.py; standalone:  python analytics/build_console.py
 """
 
 from __future__ import annotations
@@ -28,8 +28,8 @@ import numpy as np
 import pandas as pd
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ENGINE = os.path.dirname(HERE)
-sys.path.insert(0, ENGINE)
+sys.path.insert(0, os.path.join(os.path.dirname(HERE), "engine"))
+import paths  # noqa: E402
 import tsmom  # noqa: E402
 
 TBILL = 0.04
@@ -67,12 +67,15 @@ def r6(x):
     return float(f"{float(x):.9g}")
 
 
-def main():
-    ins = tsmom.load_instruments()
-    px = tsmom.load_csv_cache()
-    keep = [c for c in px.columns if c in set(ins["ticker"])]
-    px_u = px[keep]
-    r = tsmom.excess_returns(px_u, ins, TBILL)
+def main(px: pd.DataFrame | None = None, ins: pd.DataFrame | None = None,
+         r: pd.DataFrame | None = None):
+    """Standalone it reads the cache; run.py passes the prices (universe + execution
+    proxies, for order pricing) and returns it already holds, so nothing is recomputed."""
+    ins = tsmom.load_instruments() if ins is None else ins
+    px = tsmom.load_csv_cache() if px is None else px
+    if r is None:
+        keep = [c for c in px.columns if c in set(ins["ticker"])]
+        r = tsmom.excess_returns(px[keep], ins, TBILL)
 
     midx = tsmom.monthly_index(r)
     mvol = tsmom.ewma_vol(r).shift(1).resample(tsmom.MONTH_END).last()
@@ -80,7 +83,7 @@ def main():
     corr = shrunk_correlation(r.tail(CORR_WINDOW))
 
     # execution specs
-    spec_path = os.path.join(ENGINE, "implementation", "contract_specs.csv")
+    spec_path = paths.CONTRACT_SPECS
     specs = pd.read_csv(spec_path).set_index("ticker") if os.path.exists(spec_path) else None
     last = {c: float(px[c].dropna().iloc[-1]) for c in px.columns if px[c].notna().any()}
 
@@ -126,7 +129,7 @@ def main():
     C = corr.loc[risk_tk, risk_tk].round(4).values.tolist()
 
     data = {
-        "asof": str(px.index[-1].date()),
+        "asof": str(tsmom.last_session(px).date()),
         "month_end": str(midx.index[-1].date()),
         # two reference points: what the paper actually specifies (Eq. 5 is UNCAPPED), and
         # what this engine runs by default (a 5x cap, since 30x on 2Y notes is unfundable)
@@ -140,8 +143,8 @@ def main():
         "risk_idx": risk_idx, "corr": C,
     }
 
-    reports = os.path.join(ENGINE, "reports")
-    os.makedirs(reports, exist_ok=True)
+    reports = paths.PAGES
+    paths.ensure(reports)
     jpath = os.path.join(reports, "console_data.json")
     blob = json.dumps(data, separators=(",", ":"))
     with open(jpath, "w") as f:

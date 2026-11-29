@@ -6,4 +6,6 @@ __pycache__/
 *.pdf
 data_cache/*
 !data_cache/.gitkeep
-reports/cron.log
+reports/logs/
+reports/implementation/
+*.tmp

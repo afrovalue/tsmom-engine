@@ -1,7 +1,7 @@
 """Portfolio implementation: convert the report's weights into dollar targets and orders.
 
-Takes the latest signals_*.csv from ../reports/ (portfolio weights as share of NAV),
-the latest prices from ../data_cache/, and the contract specs beside this file, and
+Takes the latest signals_*.csv from reports/signals/ (portfolio weights as share of NAV),
+the latest prices from data_cache/, and config/contract_specs.csv, and
 produces per-instrument dollar notionals, futures contract counts, and ETF share
 counts for an adjustable portfolio size.
 
@@ -10,7 +10,7 @@ Usage:
     python implementation/implement.py --nav 250000 --micros     # micro contracts where listed
     python implementation/implement.py --nav 2e6 --scale 0.5     # halve all weights (20% unit vol)
 
-Outputs (into this folder): positions_<date>.csv and implementation_<date>.md
+Outputs (into reports/implementation/): positions_<date>.csv and implementation_<date>.md
 """
 
 from __future__ import annotations
@@ -24,15 +24,15 @@ import numpy as np
 import pandas as pd
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ENGINE = os.path.dirname(HERE)
-sys.path.insert(0, ENGINE)
+sys.path.insert(0, os.path.join(os.path.dirname(HERE), "engine"))
+import paths  # noqa: E402
 import tsmom  # noqa: E402
 
 
 def latest_signals(reports_dir):
     files = sorted(glob.glob(os.path.join(reports_dir, "signals_*.csv")))
     if not files:
-        raise FileNotFoundError("no signals_*.csv in reports/ — run run.py first")
+        raise FileNotFoundError("no signals_*.csv in reports/signals/ — run engine/run.py first")
     return files[-1]
 
 
@@ -47,10 +47,10 @@ def main():
     ap.add_argument("--signals", default=None, help="path to a signals_*.csv (default: latest)")
     args = ap.parse_args()
 
-    sig_path = args.signals or latest_signals(os.path.join(ENGINE, "reports"))
+    sig_path = args.signals or latest_signals(paths.SIGNALS)
     asof = os.path.basename(sig_path).replace("signals_", "").replace(".csv", "")
     sig = pd.read_csv(sig_path)
-    specs = pd.read_csv(os.path.join(HERE, "contract_specs.csv")).set_index("ticker")
+    specs = pd.read_csv(paths.CONTRACT_SPECS).set_index("ticker")
     px = tsmom.load_csv_cache()
     last_px = {c: float(px[c].dropna().iloc[-1]) for c in px.columns if px[c].notna().any()}
 
@@ -100,7 +100,8 @@ def main():
         rows.append(row)
 
     out = pd.DataFrame(rows).sort_values(["asset_class", "name"])
-    csv_path = os.path.join(HERE, f"positions_{asof}.csv")
+    paths.ensure(paths.IMPLEMENTATION_OUT)
+    csv_path = os.path.join(paths.IMPLEMENTATION_OUT, f"positions_{asof}.csv")
     out.to_csv(csv_path, index=False)
 
     # ---- summary ----
@@ -154,7 +155,7 @@ def main():
     L += ["", "_Futures margin typically runs ~5–20% of gross notional (paper, footnote 8) — "
           "check your broker's requirements. Orders are month-end targets, not advice._"]
 
-    md_path = os.path.join(HERE, f"implementation_{asof}.md")
+    md_path = os.path.join(paths.IMPLEMENTATION_OUT, f"implementation_{asof}.md")
     with open(md_path, "w") as f:
         f.write("\n".join(L))
     print(f"positions: {csv_path}\nsummary:   {md_path}")

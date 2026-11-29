@@ -4,7 +4,7 @@ The deck's numbers were originally computed ad hoc, which meant a correction to 
 could not be pushed into the slides without redoing that work by hand. This script derives
 every figure the deck uses from the same code path the engine runs, so the two cannot drift.
 
-    python3 build_deck_data.py --engine ~/Downloads/TS_MOM/tsmom_engine
+    python3 analytics/build_deck_data.py      # writes analytics/deck_data.json
 """
 
 from __future__ import annotations
@@ -46,7 +46,8 @@ def stats(ret: pd.Series) -> dict:
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--engine", default=os.path.expanduser("~/Downloads/TS_MOM/tsmom_engine"))
+    ap.add_argument("--engine", default=os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                    help="repo root (default: this checkout)")
     ap.add_argument("--out", default=os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                                   "deck_data.json"))
     # MOP Eq. 5 is uncapped. The live engine caps at 5x because uncapped sizing demands 30x+
@@ -55,10 +56,10 @@ def main():
                     help="leverage cap per instrument; omit for the paper's uncapped Eq. 5")
     args = ap.parse_args()
 
-    sys.path.insert(0, args.engine)
+    sys.path.insert(0, os.path.join(args.engine, "engine"))
     import tsmom
 
-    ins = tsmom.load_instruments(os.path.join(args.engine, "instruments.csv"))
+    ins = tsmom.load_instruments(os.path.join(args.engine, "config", "instruments.csv"))
     px = tsmom.load_csv_cache(os.path.join(args.engine, "data_cache"))
     px = px[[c for c in px.columns if c in set(ins["ticker"])]]
     r = tsmom.excess_returns(px, ins, TBILL)
