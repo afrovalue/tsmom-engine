@@ -511,7 +511,7 @@ document.getElementById("resetEng").addEventListener("click",()=>
   applyPreset(DEF.vol_target, DEF.cap, 0));
 document.getElementById("copyBtn").addEventListener("click", async e=>{
   const rows=(LAST?LAST.rows:[]).filter(r=>r.s!==0 && r.qty!=null && r.qty!==0);
-  const txt=[`TSMOM orders — ${DATA.month_end} — ${S.h}m signal — NAV $${S.nav.toLocaleString()}`
+  const txt=[`TSMOM orders — ${DATA.asof} — ${S.h}m signal — NAV $${S.nav.toLocaleString()}`
     + ` — vol ${Math.round(S.vt*100)}% cap ${S.cap>30?"none":S.cap+"×"}`
     + (S.db>0?` deadband ±${S.db.toFixed(2)}σ`:"") + (S.micro?" micros":""),
     ...rows.map(r=>`${r.qty>0?"BUY ":"SELL"} ${r.isFx?compact(Math.abs(r.qty))+" USD":Math.abs(r.qty).toLocaleString()+(r.isEtf?" sh":"")} ${r.label}`
@@ -521,7 +521,7 @@ document.getElementById("copyBtn").addEventListener("click", async e=>{
   catch{ e.target.textContent="Copy blocked"; setTimeout(()=>e.target.textContent="Copy orders",1600); }
 });
 document.getElementById("asof").textContent =
-  `Signals at the ${DATA.month_end} month-end; prices through ${DATA.asof}.`;
+  `Signals and prices as of ${DATA.asof}.`;
 document.getElementById("cw").textContent=DATA.corr_window;
 document.getElementById("sh").textContent=Math.round(DATA.shrink*100)+"%";
 try{ const s=JSON.parse(localStorage.getItem("tsmom_console")||"null");

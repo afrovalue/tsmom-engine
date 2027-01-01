@@ -125,6 +125,10 @@ def build_data(px: pd.DataFrame | None = None, ins: pd.DataFrame | None = None,
         br = midx[BENCH_TICKER].pct_change(fill_method=None)
         bench = [r6(v) if pd.notna(v) else None for v in br]
 
+    # trailing returns to the as-of date itself: the last monthly bin can be a partial month
+    now = {k: [r6(v) if pd.notna(v) else None for v in s[order]]
+           for k, s in tsmom.trailing_returns(r).items()}
+
     risk_idx = [order.index(t) for t in corr.index if t in order]
     risk_tk = [order[i] for i in risk_idx]
     C = corr.loc[risk_tk, risk_tk].round(4).values.tolist()
@@ -139,7 +143,7 @@ def build_data(px: pd.DataFrame | None = None, ins: pd.DataFrame | None = None,
                      "deadband": 0.0, "nav": 10_000_000},
         "corr_window": CORR_WINDOW, "shrink": SHRINK,
         "dates": [str(d.date()) for d in midx.index],
-        "inst": inst, "midx": MIDX, "mvol": MVOL,
+        "inst": inst, "midx": MIDX, "mvol": MVOL, "now": now,
         "bench": bench, "bench_name": "S&P 500",
         "risk_idx": risk_idx, "corr": C,
     }

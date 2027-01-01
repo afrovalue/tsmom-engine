@@ -59,6 +59,26 @@ def test_unchanged_price_is_flat():
     print("  unchanged price -> flat, small real move -> signed  OK")
 
 
+def test_lookback_is_full_length_on_any_day():
+    """On the 1st, a k-month lookback must span k months, not k-1 months and a day."""
+    for asof, k, base in [("2026-12-31", 12, "2025-12-31"), ("2027-01-01", 12, "2026-01-01"),
+                          ("2026-11-30", 3, "2026-08-31"), ("2026-10-30", 12, "2025-10-31"),
+                          ("2026-12-15", 6, "2026-06-15")]:
+        assert tsmom.lookback_base(pd.Timestamp(asof), k) == pd.Timestamp(base), (asof, k)
+    # falls through January 2026, then recovers part: down over 12 months, up over 11
+    days = pd.bdate_range("2024-12-02", "2027-01-01")
+    r = pd.DataFrame({"A": np.where((days >= "2026-01-02") & (days <= "2026-01-31"), -0.01, 0.0)},
+                     index=days)
+    r.loc["2026-06-01", "A"] = 0.05
+    assert tsmom._sign(tsmom.trailing_returns(r)[12])["A"] == -1
+    # at a month-end it is exactly the backtest's signal
+    me = r.loc[:"2026-12-31"]
+    bt = tsmom.momentum_signals(tsmom.monthly_index(me))
+    for k, v in tsmom.trailing_returns(me).items():
+        assert tsmom._sign(v)["A"] == bt[k]["A"].iloc[-1], k
+    print("  full k months on the 1st, mid-month and month-end  OK")
+
+
 def test_no_lookahead():
     r = pd.DataFrame({"A": make_series(0.05, 0.25)})
     v_full = tsmom.ewma_vol(r).shift(1)
@@ -100,7 +120,8 @@ def test_backtest_captures_trend():
 
 if __name__ == "__main__":
     for fn in [test_ewma_delta_and_com, test_ewma_vol_recovers_true_vol,
-               test_signal_signs, test_unchanged_price_is_flat, test_no_lookahead,
+               test_signal_signs, test_unchanged_price_is_flat,
+               test_lookback_is_full_length_on_any_day, test_no_lookahead,
                test_weights_scale_inversely_with_vol, test_backtest_captures_trend]:
         print(fn.__name__)
         fn()

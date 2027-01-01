@@ -102,7 +102,9 @@ def install(cadence: str, hour: int, minute: int) -> None:
     pl = {
         "Label": LABEL,
         "ProgramArguments": [sys.executable, os.path.join(paths.ENGINE, "update.py"),
-                             "--source", "schedule"],
+                             "--source", "schedule"]
+                            # the 1st can already have prices; the rebalance signal is month-end
+                            + (["--month-end"] if cadence == "monthly" else []),
         "WorkingDirectory": paths.ROOT,
         "StartCalendarInterval": intervals(cadence, hour, minute),
         "StandardOutPath": os.path.join(paths.LOGS, "schedule.out.log"),

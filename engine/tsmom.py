@@ -184,23 +184,54 @@ def ewma_vol(daily_ret: pd.DataFrame, com: int = EWMA_COM,
 
 
 # ----------------------------------------------------------------------------- signals & weights
-def monthly_index(daily_ret: pd.DataFrame) -> pd.DataFrame:
-    """Month-end cumulative excess-return index (log-safe compounding)."""
+def daily_index(daily_ret: pd.DataFrame) -> pd.DataFrame:
+    """Daily cumulative excess-return index (log-safe compounding)."""
     idx = (1.0 + daily_ret.fillna(0.0).where(daily_ret.notna(), 0.0)).cumprod()
-    idx = idx.where(daily_ret.notna().cummax())          # NaN before first obs
-    return idx.resample(MONTH_END).last()
+    return idx.where(daily_ret.notna().cummax())         # NaN before first obs
+
+
+def monthly_index(daily_ret: pd.DataFrame) -> pd.DataFrame:
+    """Month-end cumulative excess-return index."""
+    return daily_index(daily_ret).resample(MONTH_END).last()
+
+
+def _sign(ret):
+    """Direction of a trailing return. An exactly unchanged price leaves a residue of ~1e-16
+    from compounding, whose sign is noise; without FLAT_RET that noise would put on a
+    full-size position."""
+    return np.sign(ret.mask(ret.abs() < FLAT_RET, 0.0))
+
+
+def lookback_base(asof: pd.Timestamp, k: int) -> pd.Timestamp:
+    """The date a k-month lookback from `asof` starts. From a month's last weekday that is the
+    month-end k months earlier, as in the backtest; from any other day, the same day k months
+    earlier. Counting monthly bins instead would treat the 1st as a whole new month and
+    measure k-1 months."""
+    if (asof + pd.offsets.BDay(1)).month != asof.month:
+        return (asof.to_period("M") - k).end_time.normalize()
+    return (asof - pd.DateOffset(months=k)).normalize()
+
+
+def trailing_returns(daily_ret: pd.DataFrame, lookbacks=LOOKBACKS) -> dict[int, pd.Series]:
+    """k-month excess return of each instrument up to the last day of `daily_ret`."""
+    idx = daily_index(daily_ret)
+    asof = idx.index[-1]
+    out = {}
+    for k in lookbacks:
+        before = idx.loc[:lookback_base(asof, k)]
+        base = before.iloc[-1] if len(before) else pd.Series(np.nan, index=idx.columns)
+        out[k] = idx.iloc[-1] / base - 1.0
+    return out
 
 
 def momentum_signals(m_idx: pd.DataFrame,
                      lookbacks=LOOKBACKS) -> dict[int, pd.DataFrame]:
-    """sign(trailing k-month excess return) at each month-end.
-
-    An exactly unchanged price leaves a residue of ~1e-16 from compounding, whose sign is
-    noise; without FLAT_RET that noise would put on a full-size position."""
+    """sign(trailing k-month excess return) at each month-end. For complete months only: for
+    signals as of an arbitrary day use trailing_returns()."""
     out = {}
     for k in lookbacks:
         ret_k = m_idx / m_idx.shift(k) - 1.0
-        out[k] = np.sign(ret_k.mask(ret_k.abs() < FLAT_RET, 0.0))
+        out[k] = _sign(ret_k)
     return out
 
 
@@ -260,26 +291,22 @@ def current_snapshot(px: pd.DataFrame, instruments: pd.DataFrame,
     """Today's signal table: 3/6/12m signs, agreement, ex-ante vol, weights.
     Pass `returns` (from excess_returns) to skip recomputing them."""
     r = returns if returns is not None else excess_returns(px, instruments, tbill_annual)
-    m_idx = monthly_index(r)
-    sigs = momentum_signals(m_idx)
+    trail = trailing_returns(r)
+    sigs = {k: _sign(v) for k, v in trail.items()}
     sig_d = ewma_vol(r).shift(1)
-
-    last_m = m_idx.index[-1]
     sigma_now = sig_d.iloc[-1]
 
     rows = []
     for _, ins in instruments.iterrows():
         t = ins["ticker"]
-        if t not in m_idx.columns:
+        if t not in r.columns:
             continue
-        s3, s6, s12 = (sigs[k].loc[last_m, t] if t in sigs[k].columns else np.nan
-                       for k in (3, 6, 12))
+        s3, s6, s12 = (sigs[k][t] for k in (3, 6, 12))
         vol = sigma_now.get(t, np.nan)
         last_px_date = px[t].dropna().index[-1] if t in px and px[t].notna().any() else None
         stale = (last_px_date is None or
                  (px.index[-1] - last_px_date).days > STALE_DAYS)
-        r12 = (m_idx[t].iloc[-1] / m_idx[t].shift(12).iloc[-1] - 1.0
-               if m_idx[t].notna().sum() > 12 else np.nan)
+        r12 = trail[12][t]
         w = (s12 * min(vol_target / vol, MAX_UNIT_LEV)
              if (not np.isnan(vol) and not np.isnan(s12) and vol > 0 and not stale)
              else np.nan)

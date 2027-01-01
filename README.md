@@ -73,7 +73,7 @@ survives — WTI's +37.7% rebound on 2020-04-22 is kept. Remaining daily returns
    equity indices, bonds and credit, FX). Futures and rolled FX forwards are self-financing so
    their price return is already an excess return; ETFs get the T-bill rate subtracted.
 2. **Ex-ante EWMA volatility** (paper Eq. 1): annualized, δ = 60/61 (60-day center of mass), ×261, computed daily and **lagged one day** at every point of use — no look-ahead.
-3. **Signals**: sign of trailing 3, 6, 12-month excess return at month-end. **12-month is the headline** (the paper's canonical TSMOM, k=12, h=1). 3m/6m are shown as agreement/confirmation.
+3. **Signals**: sign of trailing 3, 6, 12-month excess return, always measured over the full k months to the as-of date. **12-month is the headline** (the paper's canonical TSMOM, k=12, h=1). 3m/6m are shown as agreement/confirmation.
 4. **Weights** (Eq. 5): `w = sign(r_12m) × vol_target / σ` per instrument (default 40%, the paper's number), split equally across live instruments. Gross/net exposure and sleeve tilts are summarized in the report.
 5. **Backtest fingerprint**: TSMOM(3/6/12, h=1) Sharpe, vol, hit-rate — sanity-checks each run against the paper's known behavior.
 
@@ -91,7 +91,7 @@ engine/      the PIPELINE that every update runs — tsmom.py (core maths), run.
 app/         the DASHBOARD — server.py, dashboard.html, scheduler.py (launchd)
 tools/       OCCASIONAL scripts — implement.py (weights → orders), validate_universe.py
              (quarterly screen), rebalance_study.py
-tests/       test_engine.py (synthetic maths) · audit.py (27 checks on the real cache)
+tests/       test_engine.py (synthetic maths) · audit.py (29 checks on the real cache)
 
 data_cache/  downloaded prices, one CSV per ticker                      (not in git)
 reports/     OUTPUTS — nothing here is hand-edited
@@ -109,12 +109,12 @@ history, the universe screen) are versioned; outputs rebuilt on every run are no
 
 ## Tests
 
-- `tests/audit.py` — **adversarial audit against the real cache** (27 checks): look-ahead in the
+- `tests/audit.py` — **adversarial audit against the real cache** (29 checks): look-ahead in the
   vol estimate, in the signal, and in the whole backtest (including a randomised-future control);
   bad-print removal; roll-splice artefacts; staleness and history coverage; weight/cap integrity;
   return-index sanity; and coherence between `instruments.csv`, `contract_specs.csv` and the cache.
-  With Node installed it also runs the pages' JavaScript backtest and compares it with Python's;
-  without Node that one check is skipped.
+  With Node installed it also runs the pages' JavaScript and compares its backtest and positions with
+  Python's; without Node those two checks are skipped.
   Run it after any data or config change — it exits non-zero on failure.
 - `tests/test_engine.py` — synthetic-data validation (vol estimator recovers true vol, δ/center-of-mass check, sign correctness, no-look-ahead proof, inverse-vol sizing, trend capture).
 
@@ -156,8 +156,10 @@ and a lock means a scheduled run and a button press can never race on the cache.
 
 The schedule is a **launchd agent** (`~/Library/LaunchAgents/com.tsmom.update.plist`), not
 cron: cron skips a run if the Mac is asleep at that minute, launchd runs it on wake. Other cadences:
-`--cadence weekly|weekdays|daily --hour 18`. Monthly matches the paper's month-end rebalance;
-running mid-month gives an intra-month read of the signal from the partial month.
+`--cadence weekly|weekdays|daily --hour 18`. The monthly
+schedule uses prices only up to the last completed month-end (`--month-end`), which is the paper's
+rebalance signal even if the 1st already has prices. The Update button and the other cadences
+use the latest prices instead, for an intra-month read.
 
 ## The two interactive tools
 

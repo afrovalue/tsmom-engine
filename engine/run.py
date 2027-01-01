@@ -25,6 +25,9 @@ def main():
     ap.add_argument("--vol-target", type=float, default=tsmom.VOL_TARGET)
     ap.add_argument("--tbill", type=float, default=0.04,
                     help="annual T-bill rate used for ETF/index excess returns")
+    ap.add_argument("--month-end", action="store_true",
+                    help="use prices only up to the last completed month-end (the monthly "
+                         "rebalance signal); without it, signals are as of the latest price")
     ap.add_argument("--out", default=paths.SIGNALS)
     args = ap.parse_args()
 
@@ -76,6 +79,10 @@ def main():
                   file=sys.stderr)
         px = px[keep]
 
+    if args.month_end:
+        cutoff = pd.Timestamp.today().normalize().replace(day=1) - pd.Timedelta(days=1)
+        px, px_all = px.loc[:cutoff], px_all.loc[:cutoff]
+
     r = tsmom.excess_returns(px, ins, args.tbill)
     snap = tsmom.current_snapshot(px, ins, args.tbill, args.vol_target, returns=r)
     bt = tsmom.backtest(r, vol_target=args.vol_target)
@@ -84,7 +91,7 @@ def main():
                 for k, v in bt.items()}
 
     asof = str(tsmom.last_session(px).date())
-    prior = [p for p in report_mod.list_signals(args.out) if report_mod.asof_of(p) != asof]
+    prior = [p for p in report_mod.list_signals(args.out) if report_mod.asof_of(p) < asof]
     prev = report_mod.read_signals(prior[-1]) if prior else None
     prev_asof = report_mod.asof_of(prior[-1]) if prior else None
 

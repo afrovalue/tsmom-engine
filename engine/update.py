@@ -80,6 +80,8 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--mode", choices=["yahoo", "csv"], default="yahoo")
     ap.add_argument("--source", default="manual", help="manual | schedule (for the log)")
+    ap.add_argument("--month-end", action="store_true",
+                    help="signals at the last completed month-end (the monthly schedule)")
     ap.add_argument("--skip-audit", action="store_true")
     args = ap.parse_args()
 
@@ -100,7 +102,8 @@ def main() -> int:
 
     with open(LOG, "a") as log:
         log.write(f"\n===== {st['started']}  update ({args.source}, {args.mode}) =====\n")
-        code, out = _step([sys.executable, os.path.join(paths.ENGINE, "run.py"), "--mode", args.mode], log, "engine")
+        code, out = _step([sys.executable, os.path.join(paths.ENGINE, "run.py"), "--mode", args.mode]
+                          + (["--month-end"] if args.month_end else []), log, "engine")
         ok = code == 0
         audit = None
         if ok and not args.skip_audit:
@@ -109,8 +112,8 @@ def main() -> int:
             audit = {"ok": acode == 0, "summary": m.group(0) if m else f"exit {acode}",
                      "failures": [ln.strip() for ln in aout.splitlines() if "[FAIL]" in ln]}
 
-        sig = report.list_signals(paths.SIGNALS)
-        asof = report.asof_of(sig[-1]) if sig else None
+        m = re.search(r"^signals: (.+)$", out, re.M)
+        asof = report.asof_of(m.group(1)) if m else None
         warnings = [ln.strip() for ln in out.splitlines() if ln.startswith("WARNING")]
         st.update({
             "state": "ok" if ok else "error",

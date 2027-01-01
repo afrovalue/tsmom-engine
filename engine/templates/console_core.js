@@ -6,7 +6,10 @@ const TS = (function(){
   const N = D.inst.length, T = D.dates.length;
   const ACS = ["Equity","Bond","Commodity","FX","Crypto"];
 
+  /* k-month return to bin t. The latest bin may be a partial month, where counting bins back
+     would measure less than k months, so the engine supplies those returns in D.now. */
   const trail = (i,t,k) => {
+    if(t === T-1 && D.now && D.now[k]) return D.now[k][i];
     if(t-k < 0) return null;
     const a = D.midx[i][t], b = D.midx[i][t-k];
     return (a!=null && b!=null && b!==0) ? a/b - 1 : null;

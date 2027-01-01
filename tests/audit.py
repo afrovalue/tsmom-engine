@@ -43,14 +43,17 @@ def check(name, ok, detail=""):
     return ok
 
 
-def js_backtests(data, cases):
-    """Run the pages' own console_core.js in Node: {"k|cap": {dates, ret}}."""
+def js_results(data, cases):
+    """Run the pages' own console_core.js in Node: {"k|cap": {dates, ret}}, plus the current
+    12-month book as "book": [[instrument index, signal, leverage]]."""
     with open(os.path.join(paths.TEMPLATES, "console_core.js")) as f:
         core = f.read()
     js = (f"const DATA = {json.dumps(data)};\n{core}\nconst out = {{}};\n"
           f"for (const [k, cap] of {json.dumps(cases)})\n"
           f"  out[k + '|' + cap] = TS.backtest(k, {{vt: {tsmom.VOL_TARGET}, "
           "cap: cap === null ? Infinity : cap, db: 0});\n"
+          f"out.book = TS.book(TS.lastT(), 12, {{vt: {tsmom.VOL_TARGET}, cap: {tsmom.MAX_UNIT_LEV}, "
+          "db: 0}).rows.map(r => [r.i, r.s, r.lv]);\n"
           "process.stdout.write(JSON.stringify(out));")
     p = subprocess.run(["node", "-"], input=js, capture_output=True, text=True, timeout=60)
     if p.returncode:
@@ -234,6 +237,26 @@ def main():
     check("every live weight has a matching signal",
           bool(snap.loc[snap["portfolio_weight"].notna(), "sig_12m"].abs().eq(1).all()))
 
+    # Signals must look back k full months whatever day the run falls on. Recomputed here
+    # from daily returns, without the engine's own date helper.
+    growth = 1 + r.fillna(0.0)
+    started = r.notna().cummax()
+    wrong = []
+    y, mth = r.index[-1].year, r.index[-1].month
+    month_ends = [d for d in pd.date_range(end=f"{y}-{mth:02d}-01", periods=7, freq="MS")]
+    for first in month_ends:
+        end = r.index[r.index < first][-1]                      # last session before the 1st
+        opens = r.index[r.index >= first][:1]                   # first session of the month
+        for day, lo in [(end, first - pd.DateOffset(months=12) - pd.Timedelta(days=1))] + \
+                       [(d, d - pd.DateOffset(months=12)) for d in opens]:
+            want = growth.loc[(r.index > lo) & (r.index <= day)].prod() - 1
+            got = tsmom.trailing_returns(r.loc[:day])[12]
+            ok_t = started.loc[:lo].iloc[-1]
+            if (want - got)[ok_t].abs().max() > 1e-9:
+                wrong.append(str(day.date()))
+    check("12m signal spans 12 full months at month-end and on the 1st", not wrong,
+          ", ".join(wrong) or f"{len(month_ends)} month turns checked")
+
     # ---------------------------------------------------------------- 7 index integrity
     print("\n7. Return-index integrity")
     vals = m_idx.values[~pd.isna(m_idx.values)]
@@ -287,8 +310,8 @@ def main():
     print("\n9. Browser tools vs engine")
     if shutil.which("node"):
         caps = (tsmom.MAX_UNIT_LEV, None)
-        js = js_backtests(build_console.build_data(px, ins, r),
-                          [[k, cap] for cap in caps for k in tsmom.LOOKBACKS])
+        data = build_console.build_data(px, ins, r)
+        js = js_results(data, [[k, cap] for cap in caps for k in tsmom.LOOKBACKS])
         worst, aligned = 0.0, True
         for cap in caps:
             for k, res in tsmom.backtest(r, cap=cap).items():
@@ -301,8 +324,13 @@ def main():
         check("browser (JS) backtest matches Python, 3/6/12m, capped and uncapped",
               aligned and worst < 1e-6,
               f"largest monthly gap {worst:.1e}" if aligned else "months do not line up")
+        book = {data["inst"][i]["t"]: s * lv for i, s, lv in js["book"]}
+        unit = snap.set_index("ticker")["unit_weight"].dropna()
+        off = [t for t, w in unit.items() if abs(book.get(t, np.inf) - w) > 1e-6]
+        check("browser positions match the signals workbook", not off,
+              ", ".join(off) or f"{len(unit)} unit weights agree")
     else:
-        print("  [SKIP] browser (JS) backtest matches Python  — Node is not installed")
+        print("  [SKIP] browser (JS) matches Python, 2 checks  — Node is not installed")
 
     # ---------------------------------------------------------------- summary
     n_fail = sum(1 for _, ok, _ in results if not ok)
