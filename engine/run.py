@@ -8,7 +8,6 @@ Usage:
 from __future__ import annotations
 
 import argparse
-import glob
 import os
 import sys
 
@@ -85,19 +84,16 @@ def main():
                 for k, v in bt.items()}
 
     asof = str(tsmom.last_session(px).date())
-    prev = None
-    prior = sorted(glob.glob(os.path.join(args.out, "signals_*.csv")))
-    prior = [p for p in prior if asof not in p]
-    if prior:
-        prev = pd.read_csv(prior[-1])
+    prior = [p for p in report_mod.list_signals(args.out) if report_mod.asof_of(p) != asof]
+    prev = report_mod.read_signals(prior[-1]) if prior else None
+    prev_asof = report_mod.asof_of(prior[-1]) if prior else None
 
-    md, csv = report_mod.render(snap, bt_stats, prev, args.out, asof)
-    print(f"report: {md}\nsignals: {csv}")
+    path = report_mod.render(snap, bt_stats, prev, args.out, asof, prev_asof, args.vol_target)
+    print(f"signals: {path}")
 
     # rebuild the interactive tools — one data file drives both hosted pages, which
     # recompute signals, weights, risk and orders live for any parameter setting
     try:
-        sys.path.insert(0, paths.ANALYTICS)
         import build_console
         # same prices (incl. execution proxies for order pricing) and returns — no reload
         if args.tbill == build_console.TBILL:

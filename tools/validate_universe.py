@@ -1,14 +1,14 @@
 """Screen the candidate universe for a $10M fund and regenerate the engine's config.
 
-Downloads every candidate in candidates.csv, applies history / staleness / liquidity
+Downloads every candidate in config/candidates.csv, applies history / staleness / liquidity
 screens, then writes:
     ../config/instruments.csv               the signal universe (passing names)
     ../config/contract_specs.csv            execution specs for the same names
-    universe_report.md                      what passed, what failed and why
+    ../reports/universe/universe_screen.xlsx  what passed, what failed and why
 
 Run on a machine with internet (the cloud sandbox cannot reach Yahoo):
-    python universe/validate_universe.py
-    python universe/validate_universe.py --nav 10000000 --min-years 4
+    python tools/validate_universe.py
+    python tools/validate_universe.py --nav 10000000 --min-years 4
 Then re-run the engine:
     python run.py --mode yahoo
 """
@@ -45,6 +45,52 @@ TIER_FLOOR_USD = {          # approximate daily notional traded, order of magnit
 }
 
 
+LIQUIDITY_NOTE = (
+    "ETFs are screened on measured median 60-day dollar volume. Futures are not: Yahoo's "
+    "volume field for continuous contracts reports only the front-month quote and is often "
+    "partial or missing (Cotton at $1M/day, Silver at $20M/day, Platinum blank), so futures "
+    "use the curated liquidity_tier in config/candidates.csv (deep / moderate / thin) with "
+    "order-of-magnitude floors. FX spot is OTC and screened on history only, and its returns "
+    "exclude the interest differential (material for TRY, BRL, ZAR). Set override to keep or "
+    "drop in config/candidates.csv to force any decision.")
+
+
+def write_workbook(res: pd.DataFrame, path: str, asof: str, nav: float, max_pos_usd: float,
+                   n_names: int, min_adv: float) -> None:
+    """Summary sheet (thresholds, counts, per-class tally) + one filterable row per candidate."""
+    import workbook as xl
+
+    wb, ws = xl.new(f"Universe screen — {asof}")
+    nxt = xl.pairs(ws, [
+        ("Fund NAV", nav, xl.USD),
+        ("Names expected", n_names, "0"),
+        ("Largest single position (5x cap / names)", max_pos_usd, xl.USD),
+        (f"Min median daily $ volume (position < {MAX_ADV_SHARE:.0%} of ADV)", min_adv, xl.USD),
+        ("Candidates screened", len(res), "0"),
+        ("Passed", int((res["verdict"] == "PASS").sum()), "0"),
+        ("Rejected", int((res["verdict"] == "FAIL").sum()), "0"),
+        ("Passed but thin (expect slippage)", int(res["thin"].sum()), "0"),
+    ])
+    tally = [{"ac": ac, "p": int((g["verdict"] == "PASS").sum()),
+              "f": int((g["verdict"] == "FAIL").sum()), "t": int(g["thin"].sum())}
+             for ac, g in res.groupby("asset_class", sort=False)]
+    xl.table(ws, tally, [("Asset class", "ac", None, None), ("Passed", "p", None, "0"),
+                         ("Rejected", "f", 12, "0"), ("Thin", "t", 12, "0")],
+             start=nxt + 1, freeze=False)
+    xl.note(ws, nxt + len(tally) + 3, "How liquidity is judged", LIQUIDITY_NOTE, height=105)
+
+    recs = res.assign(thin=res["thin"].map(lambda t: "yes" if t else "")).to_dict("records")
+    xl.table(wb.create_sheet("Screen"), recs, [
+        ("Instrument", "name", 24, None), ("Asset class", "asset_class", 12, None),
+        ("Ticker", "ticker", 12, None), ("Type", "source_type", 10, None),
+        ("Verdict", "verdict", 9, None), ("Thin", "thin", 7, None),
+        ("Reason", "reason", 40, None), ("History (yrs)", "years", 13, "0.0"),
+        ("Observations", "n_obs", 13, "#,##0"), ("Last price", "last", 12, "#,##0.####"),
+        ("Median daily $ volume", "adv_usd", 20, xl.USD), ("Liquidity basis", "adv_basis", 16, None),
+    ], fill=lambda r: xl.RED if r["verdict"] == "FAIL" else xl.AMBER if r["thin"] else None)
+    wb.save(path)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--nav", type=float, default=10_000_000)
@@ -57,7 +103,7 @@ def main():
 
     import yfinance as yf
 
-    cand = pd.read_csv(os.path.join(HERE, "candidates.csv"))
+    cand = pd.read_csv(paths.CANDIDATES)
     cand = cand[cand["source_type"] != "skip"].drop_duplicates(subset=["ticker"])
     tickers = sorted(set(cand["ticker"]))
     print(f"downloading {len(tickers)} candidates …")
@@ -170,52 +216,16 @@ def main():
     spec.to_csv(paths.CONTRACT_SPECS, index=False)
 
     # ---- report ----
-    L = [f"# Universe validation — {str(today.date())}", ""]
-    L.append(f"Screened **{len(res)}** candidates for a **${args.nav:,.0f}** fund. "
-             f"Largest single position ≈ ${max_pos_usd:,.0f} (5× cap ÷ {n_expected} names), "
-             f"so a market needs ≥ **${min_adv/1e6:.0f}M** median daily dollar volume "
-             f"to keep that position under {MAX_ADV_SHARE:.0%} of ADV.")
-    L.append("")
-    L.append(f"**{(res['verdict']=='PASS').sum()} passed · "
-             f"{(res['verdict']=='FAIL').sum()} rejected · "
-             f"{int(res['thin'].sum())} flagged thin (expect slippage).**")
-    L.append("")
-    L.append("> **How liquidity is judged.** ETFs are screened on measured median 60-day dollar "
-             "volume. Futures are *not*: Yahoo's volume field for continuous contracts reports "
-             "only the front-month quote and is often partial or missing, which produces "
-             "nonsense (Cotton at $1M/day, Silver at $20M/day, Platinum blank). Futures instead "
-             "use the curated `liquidity_tier` in `candidates.csv` — deep / moderate / thin — "
-             "with order-of-magnitude floors. FX spot is OTC and screened on history only. "
-             "Set `override` to `keep` or `drop` in `candidates.csv` to force any decision.")
-    L.append("")
-    for ac in ["Commodity", "Equity", "Bond", "FX"]:
-        grp = res[res["asset_class"] == ac]
-        if grp.empty:
-            continue
-        L.append(f"### {ac} — {(grp['verdict']=='PASS').sum()}/{len(grp)} passed")
-        L.append("")
-        L.append("| Instrument | Ticker | Type | History | Liquidity | Basis | Verdict |")
-        L.append("|---|---|---|---|---|---|---|")
-        for _, r in grp.iterrows():
-            adv = "—" if r["adv_usd"] is None else f"${r['adv_usd']/1e6:,.0f}M"
-            v = ("✓ thin" if r["thin"] else "✓") if r["verdict"] == "PASS" else f"✗ {r['reason']}"
-            L.append(f"| {r['name']} | `{r['ticker']}` | {r['source_type']} | "
-                     f"{r['years']}y | {adv} | {r['adv_basis']} | {v} |")
-        L.append("")
-    L.append("_FX spot pairs carry no exchange volume on Yahoo; OTC depth is assumed and they "
-             "are screened on history only. Their returns exclude the interest differential, "
-             "which is material for high-carry pairs (TRY, BRL, ZAR)._")
-
-    rep = os.path.join(HERE, "universe_report.md")
-    with open(rep, "w") as f:
-        f.write("\n".join(L))
-    res.to_csv(os.path.join(HERE, "validation_detail.csv"), index=False)
+    paths.ensure(paths.UNIVERSE_OUT)
+    rep = os.path.join(paths.UNIVERSE_OUT, "universe_screen.xlsx")
+    write_workbook(res, rep, asof=str(today.date()), nav=args.nav, max_pos_usd=max_pos_usd,
+                   n_names=n_expected, min_adv=min_adv)
 
     print(f"\n{(res['verdict']=='PASS').sum()} passed, {(res['verdict']=='FAIL').sum()} rejected")
     for _, r in res[res["verdict"] == "FAIL"].iterrows():
         print(f"  ✗ {r['name']:24s} {r['ticker']:12s} {r['reason']}")
     print(f"\nwrote instruments.csv ({len(inst)} names), contract_specs.csv, {rep}")
-    print("next:  python run.py --mode yahoo")
+    print("next:  python engine/update.py")
 
 
 if __name__ == "__main__":

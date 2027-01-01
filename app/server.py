@@ -1,6 +1,6 @@
 """Local dashboard for the TSMOM engine — stdlib only, no extra dependencies.
 
-    python app/server.py              # serve on http://127.0.0.1:8765
+    python app/server.py              # serve on http://127.0.0.1:8769
     python app/server.py --open       # ...and open it in the browser
     ./start.command            # double-clickable: start in the background if needed, then open
 
@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
-import glob
 import json
 import math
 import os
@@ -33,11 +32,12 @@ DASH = os.path.join(HERE, "dashboard.html")
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "engine"))
 import paths  # noqa: E402
 import scheduler  # noqa: E402
+import report  # noqa: E402
 import update  # noqa: E402
 
-HOST, PORT = "127.0.0.1", 8765
-SERVABLE = {".html": "text/html; charset=utf-8", ".md": "text/plain; charset=utf-8",
-            ".csv": "text/csv; charset=utf-8", ".json": "application/json"}
+HOST, PORT = "127.0.0.1", 8769
+SERVABLE = {".html": "text/html; charset=utf-8",
+            ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}
 
 _cache: dict = {}
 
@@ -51,11 +51,11 @@ def _clean(v):
 
 
 def _signals(path: str) -> pd.DataFrame:
-    """Parse a signals CSV once per file version."""
+    """Parse a signals workbook once per file version (the dashboard polls)."""
     key = (path, os.path.getmtime(path))
-    if _cache.get("sig_key") != key:
-        _cache["sig_key"], _cache["sig"] = key, pd.read_csv(path)
-    return _cache["sig"]
+    if key not in _cache:
+        _cache[key] = report.read_signals(path)
+    return _cache[key]
 
 
 def last_month_end(today: dt.date) -> dt.date:
@@ -63,7 +63,7 @@ def last_month_end(today: dt.date) -> dt.date:
 
 
 def state() -> dict:
-    files = sorted(glob.glob(os.path.join(paths.SIGNALS, "signals_*.csv")))
+    files = report.list_signals(paths.SIGNALS)
     out: dict = {"asof": None, "rows": [], "flips": [], "summary": None}
     status = update.read_status()
     running = update.is_running()
@@ -74,10 +74,9 @@ def state() -> dict:
 
     if files:
         cur = _signals(files[-1])
-        asof = os.path.basename(files[-1])[8:-4]
+        asof = report.asof_of(files[-1])
         out["asof"] = asof
-        out["report"] = f"tsmom_report_{asof}.md"
-        out["csv"] = os.path.basename(files[-1])
+        out["workbook"] = os.path.basename(files[-1])
         out["rows"] = [{k: _clean(v) for k, v in r.items()} for r in cur.to_dict("records")]
 
         live = cur.dropna(subset=["portfolio_weight"])
@@ -97,13 +96,8 @@ def state() -> dict:
                           "by_class": by_class}
 
         if len(files) > 1:
-            prev = pd.read_csv(files[-2]).set_index("ticker")["sig_12m"]
-            out["prev_asof"] = os.path.basename(files[-2])[8:-4]
-            for _, r in cur.iterrows():
-                p = prev.get(r.ticker)
-                if pd.notna(p) and pd.notna(r.sig_12m) and p != r.sig_12m:
-                    out["flips"].append({"name": r["name"], "ticker": r.ticker,
-                                         "from": float(p), "to": float(r.sig_12m)})
+            out["prev_asof"] = report.asof_of(files[-2])
+            out["flips"] = report.flips(cur, _signals(files[-2]))
 
         # Signals are month-end: data is behind if it predates the last completed month-end
         ome = last_month_end(dt.date.today())

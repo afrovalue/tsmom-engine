@@ -231,7 +231,7 @@ function renderStatus(){
   $("#update-label").textContent = S.running ? "Updating…" : "Update signals";
   $("#lnk-console").setAttribute("aria-disabled", !S.has_console);
   $("#lnk-backtest").setAttribute("aria-disabled", !S.has_backtest);
-  $("#files").innerHTML = S.asof ? `<a href="/signals/${S.report}" target="_blank">Markdown report</a> · <a href="/signals/${S.csv}" download>Signals CSV</a> · ` : "";
+  $("#files").innerHTML = S.asof ? `<a href="/signals/${S.workbook}" download>Signals workbook (.xlsx)</a> · ` : "";
   $("#log").textContent = (S.log || []).join("") || "No updates logged yet.";
 
   if (S.running) banner("ok", `Downloading prices from Yahoo and rebuilding signals… started ${when(st.started)}.`);

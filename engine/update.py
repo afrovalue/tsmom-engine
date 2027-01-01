@@ -19,7 +19,6 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import fcntl
-import glob
 import json
 import os
 import re
@@ -29,6 +28,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import paths  # noqa: E402
+import report  # noqa: E402
 
 STATUS = os.path.join(paths.LOGS, "last_run.json")
 LOG = os.path.join(paths.LOGS, "update.log")
@@ -109,8 +109,8 @@ def main() -> int:
             audit = {"ok": acode == 0, "summary": m.group(0) if m else f"exit {acode}",
                      "failures": [ln.strip() for ln in aout.splitlines() if "[FAIL]" in ln]}
 
-        sig = sorted(glob.glob(os.path.join(paths.SIGNALS, "signals_*.csv")))
-        asof = os.path.basename(sig[-1])[8:-4] if sig else None
+        sig = report.list_signals(paths.SIGNALS)
+        asof = report.asof_of(sig[-1]) if sig else None
         warnings = [ln.strip() for ln in out.splitlines() if ln.startswith("WARNING")]
         st.update({
             "state": "ok" if ok else "error",

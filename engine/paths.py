@@ -14,15 +14,16 @@ CONFIG = os.path.join(ROOT, "config")
 INSTRUMENTS = os.path.join(CONFIG, "instruments.csv")          # the signal universe
 CONTRACT_SPECS = os.path.join(CONFIG, "contract_specs.csv")    # execution specs
 DATA_CACHE = os.path.join(ROOT, "data_cache")                  # one CSV per ticker
-UNIVERSE = os.path.join(ROOT, "universe")
-ANALYTICS = os.path.join(ROOT, "analytics")
+CANDIDATES = os.path.join(CONFIG, "candidates.csv")           # universe screen input
+TEMPLATES = os.path.join(ENGINE, "templates")                 # interactive page sources
 
 # outputs
 REPORTS = os.path.join(ROOT, "reports")
-SIGNALS = os.path.join(REPORTS, "signals")            # dated signals_*.csv + tsmom_report_*.md
+SIGNALS = os.path.join(REPORTS, "signals")            # dated signals_<date>.xlsx
 PAGES = os.path.join(REPORTS, "pages")                # console.html, backtest.html + their data
 LOGS = os.path.join(REPORTS, "logs")                  # update/app/schedule logs, last_run.json
-IMPLEMENTATION_OUT = os.path.join(REPORTS, "implementation")   # positions_*.csv, blotters
+IMPLEMENTATION_OUT = os.path.join(REPORTS, "implementation")   # implementation_<date>.xlsx
+UNIVERSE_OUT = os.path.join(REPORTS, "universe")      # screen report + per-candidate detail
 
 
 def ensure(*dirs: str) -> None:

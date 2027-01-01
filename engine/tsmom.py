@@ -32,6 +32,8 @@ MIN_MONTHS = 13             # history needed for a 12m signal
 MIN_VOL_DAYS = 60           # min daily obs before we trust the vol estimate
 STALE_DAYS = 7              # flag instrument if last price older than this (calendar days)
 WEAK_Z = 0.5                # |trend strength| below this is close to a coin flip
+FLAT_RET = 1e-7             # |k-month return| below this is an unchanged price: signal is 0.
+                            # Keep equal to FLAT_RET in templates/console_core.js
 CLIP_DAILY = 0.15           # cap |daily return|: roll-gap / bad-print guard
 CLIP_DAILY_CRYPTO = 0.50    # crypto really does move this much; only clip true bad prints
 MAX_UNIT_LEV = 5.0          # cap on 40%/sigma per instrument (paper is uncapped:
@@ -191,11 +193,14 @@ def monthly_index(daily_ret: pd.DataFrame) -> pd.DataFrame:
 
 def momentum_signals(m_idx: pd.DataFrame,
                      lookbacks=LOOKBACKS) -> dict[int, pd.DataFrame]:
-    """sign(trailing k-month excess return) at each month-end."""
+    """sign(trailing k-month excess return) at each month-end.
+
+    An exactly unchanged price leaves a residue of ~1e-16 from compounding, whose sign is
+    noise; without FLAT_RET that noise would put on a full-size position."""
     out = {}
     for k in lookbacks:
         ret_k = m_idx / m_idx.shift(k) - 1.0
-        out[k] = np.sign(ret_k)
+        out[k] = np.sign(ret_k.mask(ret_k.abs() < FLAT_RET, 0.0))
     return out
 
 

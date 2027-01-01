@@ -49,6 +49,16 @@ def test_signal_signs():
     print("  trending series produce correct 3/6/12m signs  OK")
 
 
+def test_unchanged_price_is_flat():
+    """Compounding back to the start leaves ~1e-16, which must not become a position."""
+    idx = pd.date_range("2024-01-31", periods=4, freq=tsmom.MONTH_END)
+    m = pd.DataFrame({"up_noise": [1, 1.1, 1.2, 1 + 4e-16], "down_noise": [1, 1.1, 1.2, 1 - 4e-16],
+                      "small_real": [1, 1.1, 1.2, 1 - 1e-5]}, index=idx)
+    last = tsmom.momentum_signals(m, (3,))[3].iloc[-1]
+    assert list(last) == [0, 0, -1], last.to_dict()
+    print("  unchanged price -> flat, small real move -> signed  OK")
+
+
 def test_no_lookahead():
     r = pd.DataFrame({"A": make_series(0.05, 0.25)})
     v_full = tsmom.ewma_vol(r).shift(1)
@@ -90,7 +100,7 @@ def test_backtest_captures_trend():
 
 if __name__ == "__main__":
     for fn in [test_ewma_delta_and_com, test_ewma_vol_recovers_true_vol,
-               test_signal_signs, test_no_lookahead,
+               test_signal_signs, test_unchanged_price_is_flat, test_no_lookahead,
                test_weights_scale_inversely_with_vol, test_backtest_captures_trend]:
         print(fn.__name__)
         fn()

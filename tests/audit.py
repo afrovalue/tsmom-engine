@@ -11,14 +11,17 @@ the REAL cache and tries to find the failure modes that actually kill backtests:
   6  weight sanity                      — cap respected, weights sum as expected, no NaN leakage
   7  return-index integrity             — no zero/negative index values, no impossible jumps
   8  config coherence                   — instruments.csv, contract_specs.csv and the cache agree
-  9  JS/Python parity                   — the browser tools reproduce the Python backtest
+  9  JS/Python parity                   — the browser tools reproduce the Python backtest (needs Node)
 
 Exit code is non-zero if any check FAILS.  Run:  python tests/audit.py
 """
 
 from __future__ import annotations
 
+import json
 import os
+import shutil
+import subprocess
 import sys
 
 import numpy as np
@@ -26,6 +29,7 @@ import pandas as pd
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "engine"))
+import build_console  # noqa: E402
 import paths  # noqa: E402
 import tsmom  # noqa: E402
 
@@ -37,6 +41,21 @@ def check(name, ok, detail=""):
     results.append((name, bool(ok), detail))
     print(f"  [{'PASS' if ok else 'FAIL'}] {name}" + (f"  — {detail}" if detail else ""))
     return ok
+
+
+def js_backtests(data, cases):
+    """Run the pages' own console_core.js in Node: {"k|cap": {dates, ret}}."""
+    with open(os.path.join(paths.TEMPLATES, "console_core.js")) as f:
+        core = f.read()
+    js = (f"const DATA = {json.dumps(data)};\n{core}\nconst out = {{}};\n"
+          f"for (const [k, cap] of {json.dumps(cases)})\n"
+          f"  out[k + '|' + cap] = TS.backtest(k, {{vt: {tsmom.VOL_TARGET}, "
+          "cap: cap === null ? Infinity : cap, db: 0});\n"
+          "process.stdout.write(JSON.stringify(out));")
+    p = subprocess.run(["node", "-"], input=js, capture_output=True, text=True, timeout=60)
+    if p.returncode:
+        raise RuntimeError(p.stderr.strip()[-300:])
+    return json.loads(p.stdout)
 
 
 def main():
@@ -263,6 +282,27 @@ def main():
         return ("IDX_" + t[1:]) if t.startswith("^") else t.replace("=", "_")
     orphan_files = sorted(have - {fname(t) for t in need})
     check("no orphaned cache files", not orphan_files, ", ".join(orphan_files))
+
+    # ---------------------------------------------------------------- 9 JS/Python parity
+    print("\n9. Browser tools vs engine")
+    if shutil.which("node"):
+        caps = (tsmom.MAX_UNIT_LEV, None)
+        js = js_backtests(build_console.build_data(px, ins, r),
+                          [[k, cap] for cap in caps for k in tsmom.LOOKBACKS])
+        worst, aligned = 0.0, True
+        for cap in caps:
+            for k, res in tsmom.backtest(r, cap=cap).items():
+                py = res["monthly_returns"]
+                got = js[f"{k}|{'null' if cap is None else f'{cap:g}'}"]
+                if [str(d.date()) for d in py.index] != got["dates"]:
+                    aligned = False
+                    continue
+                worst = max(worst, float(np.abs(py.to_numpy() - np.array(got["ret"])).max()))
+        check("browser (JS) backtest matches Python, 3/6/12m, capped and uncapped",
+              aligned and worst < 1e-6,
+              f"largest monthly gap {worst:.1e}" if aligned else "months do not line up")
+    else:
+        print("  [SKIP] browser (JS) backtest matches Python  — Node is not installed")
 
     # ---------------------------------------------------------------- summary
     n_fail = sum(1 for _, ok, _ in results if not ok)

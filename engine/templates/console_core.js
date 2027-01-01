@@ -21,8 +21,9 @@ const TS = (function(){
      moved most of a standard deviation, while natural gas at 42% vol down 1% is noise.
      Judging both against the same "3%" flags every low-vol market and no volatile one. */
   const zscore = (tr, v, k) => (v > 0 ? tr / (v * Math.sqrt(k / 12)) : 0);
+  const FLAT_RET = 1e-7;   // unchanged price -> flat; keep equal to FLAT_RET in tsmom.py
   const signal = (tr, v, k, p) =>
-    (p.db > 0 && Math.abs(zscore(tr, v, k)) < p.db) ? 0 : Math.sign(tr);
+    Math.abs(tr) < FLAT_RET || (p.db > 0 && Math.abs(zscore(tr, v, k)) < p.db) ? 0 : Math.sign(tr);
   const lever  = (v,p) => Math.min(p.vt/v, p.cap);
 
   /* Book at month t for horizon k. Weights are signal*leverage/N where N counts every

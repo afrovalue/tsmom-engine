@@ -1,86 +1,126 @@
-"""Render the TSMOM signal report (markdown + CSV) from a snapshot DataFrame."""
+"""The signal report: one Excel workbook per run date, reports/signals/signals_<date>.xlsx.
 
-from __future__ import annotations  # py3.9-safe type hints
+    Summary  headline settings, live count, net/gross, book by asset class, 12-month flips
+             since the previous run, backtest fingerprint
+    Signals  one row per instrument — 3/6/12m direction, agreement, 12m return, strength,
+             ex-ante vol, unit and portfolio weight. Values are stored unrounded (the number
+             formats only change how they display), so the sheet is also the machine-readable
+             record: read_signals() returns it as the same DataFrame current_snapshot produced.
+"""
 
+from __future__ import annotations
+
+import glob
 import os
+
 import pandas as pd
 
-ARROW = {1.0: "LONG", -1.0: "SHORT", 0.0: "FLAT"}
+import tsmom
+import workbook as xl
+
+SIG = '"LONG";"SHORT";"FLAT"'          # stores +1/-1/0, displays the word
+COLUMNS = [  # header, snapshot column, width, number format
+    ("Instrument", "name", 24, None), ("Asset class", "asset_class", 12, None),
+    ("Ticker", "ticker", 11, None),
+    ("3m", "sig_3m", 8, SIG), ("6m", "sig_6m", 8, SIG), ("12m", "sig_12m", 8, SIG),
+    ("Agree (of 2)", "agreement", 12, "0"),
+    ("12m return", "ret_12m", 11, "+0.0%;-0.0%;0.0%"),
+    ("Strength", "strength_z", 10, '+0.00"σ";-0.00"σ";0.00"σ"'),
+    ("Weak", "weak", 7, None),
+    ("Ex-ante vol", "exante_vol", 11, "0.0%"),
+    ("Unit weight", "unit_weight", 12, '+0.00"x";-0.00"x";0"x"'),
+    ("Portfolio weight", "portfolio_weight", 15, xl.MULT),
+    ("Stale", "stale", 7, None),
+]
 
 
-def _fmt_sig(x):
-    return ARROW.get(x, "–")
+def path_for(out_dir: str, asof: str) -> str:
+    return os.path.join(out_dir, f"signals_{asof}.xlsx")
+
+
+def list_signals(out_dir: str) -> list[str]:
+    """Every signals workbook, oldest first (ISO dates sort correctly as text)."""
+    return sorted(glob.glob(os.path.join(out_dir, "signals_*.xlsx")))
+
+
+def asof_of(path: str) -> str:
+    return os.path.basename(path)[len("signals_"):-len(".xlsx")]
+
+
+def read_signals(path: str) -> pd.DataFrame:
+    df = pd.read_excel(path, sheet_name="Signals")
+    return df.rename(columns={h: k for h, k, _, _ in COLUMNS})
+
+
+def flips(snap: pd.DataFrame, prev: pd.DataFrame | None) -> list[dict]:
+    if prev is None:
+        return []
+    p = prev.set_index("ticker")["sig_12m"]
+    out = []
+    for _, r in snap.iterrows():
+        was = p.get(r["ticker"])
+        if pd.notna(was) and pd.notna(r["sig_12m"]) and was != r["sig_12m"]:
+            out.append({"name": r["name"], "from": float(was), "to": float(r["sig_12m"])})
+    return out
 
 
 def render(snap: pd.DataFrame, backtest_stats: dict | None = None,
            prev_snap: pd.DataFrame | None = None, out_dir: str = "reports",
-           asof: str = "") -> tuple[str, str]:
+           asof: str = "", prev_asof: str | None = None,
+           vol_target: float = tsmom.VOL_TARGET) -> str:
     os.makedirs(out_dir, exist_ok=True)
-    csv_path = os.path.join(out_dir, f"signals_{asof}.csv")
-    md_path = os.path.join(out_dir, f"tsmom_report_{asof}.md")
-    snap.to_csv(csv_path, index=False)
-
-    flips = []
-    if prev_snap is not None:
-        prev = prev_snap.set_index("ticker")["sig_12m"]
-        for _, row in snap.iterrows():
-            p = prev.get(row["ticker"])
-            if p is not None and not pd.isna(p) and not pd.isna(row["sig_12m"]) and p != row["sig_12m"]:
-                flips.append(f"{row['name']}: {_fmt_sig(p)} -> {_fmt_sig(row['sig_12m'])}")
-
-    lines = [f"# TSMOM Signal Report — {asof}", ""]
-    lines.append(f"Headline signal: **12-month** time series momentum (MOP Eq. 5), "
-                 f"vol-scaled to 40% ex-ante per instrument, equal risk across live instruments.")
-    lines.append("")
-
-    if flips:
-        lines += ["## Signal flips since last run", ""] + [f"- {f}" for f in flips] + [""]
-    elif prev_snap is not None:
-        lines += ["_No 12-month signal flips since last run._", ""]
-
-    # Portfolio tilt summary
     live = snap.dropna(subset=["portfolio_weight"])
-    lines += ["## Portfolio summary", ""]
-    lines.append(f"- Live instruments: {len(live)} of {len(snap)}")
-    net = live["portfolio_weight"].sum()
-    gross = live["portfolio_weight"].abs().sum()
-    lines.append(f"- Net exposure: {net:+.2f}x | Gross exposure: {gross:.2f}x (of NAV, paper scaling)")
-    for ac, grp in live.groupby("asset_class"):
-        longs = (grp["sig_12m"] > 0).sum()
-        shorts = (grp["sig_12m"] < 0).sum()
-        lines.append(f"- {ac}: {longs} long / {shorts} short, net weight {grp['portfolio_weight'].sum():+.2f}x")
-    lines.append("")
+    wb, ws = xl.new(f"TSMOM signals — {asof}")
 
-    lines += ["## Signals by instrument", ""]
-    lines.append("| Instrument | Class | 3m | 6m | **12m** | Agree | 12m ret | Strength | Ex-ante vol | Unit wt | Port wt |")
-    lines.append("|---|---|---|---|---|---|---|---|---|---|---|")
-    for _, r in snap.sort_values(["asset_class", "name"]).iterrows():
-        stale = " ⚠stale" if r.get("stale") else ""
-        lines.append(
-            f"| {r['name']}{stale} | {r['asset_class']} | {_fmt_sig(r['sig_3m'])} | "
-            f"{_fmt_sig(r['sig_6m'])} | **{_fmt_sig(r['sig_12m'])}** | {int(r['agreement'])}/2 | "
-            f"{r['ret_12m']:+.1%} | {r.get('strength_z', float('nan')):+.2f}σ"f"{' ⚠' if r.get('weak') else ''} | {r['exante_vol']:.1%} | "
-            f"{'' if pd.isna(r['unit_weight']) else f'{r.unit_weight:+.2f}x'} | "
-            f"{'' if pd.isna(r['portfolio_weight']) else f'{r.portfolio_weight:+.3f}x'} |"
-            if not pd.isna(r["ret_12m"]) else
-            f"| {r['name']}{stale} | {r['asset_class']} | – | – | – | – | insufficient history | – | – | – | – |"
-        )
-    lines.append("")
+    row = xl.pairs(ws, [
+        ("Headline signal", "12-month time series momentum (MOP Eq. 5)"),
+        ("Vol target per instrument", vol_target, "0%"),
+        ("Leverage cap per instrument", tsmom.MAX_UNIT_LEV, '0.0"x"'),
+        ("Live instruments", f"{len(live)} of {len(snap)}"),
+        ("Long / short", f"{int((live.sig_12m > 0).sum())} / {int((live.sig_12m < 0).sum())}"),
+        ("Net exposure (x NAV)", float(live.portfolio_weight.sum()), xl.MULT),
+        ("Gross exposure (x NAV)", float(live.portfolio_weight.abs().sum()), '0.00"x"'),
+        ("Weak signals (|strength| < 0.5σ)", int(live["weak"].sum()), "0"),
+        ("Stale prices (excluded)", int(snap["stale"].sum()), "0"),
+    ]) + 1
+
+    by_class = [{"ac": ac, "l": int((g.sig_12m > 0).sum()), "s": int((g.sig_12m < 0).sum()),
+                 "n": float(g.portfolio_weight.sum())} for ac, g in live.groupby("asset_class")]
+    xl.table(ws, by_class, [("Book by asset class", "ac", None, None), ("Long", "l", None, "0"),
+                            ("Short", "s", None, "0"), ("Net weight", "n", None, xl.MULT)],
+             start=row, freeze=False)
+    row += len(by_class) + 2
+
+    fl = flips(snap, prev_snap)
+    since = f" since {prev_asof}" if prev_asof else ""
+    if fl:
+        xl.table(ws, fl, [(f"12m flips{since}", "name", None, None), ("From", "from", None, SIG),
+                          ("To", "to", None, SIG)], start=row, freeze=False)
+        row += len(fl) + 2
+    else:
+        ws.cell(row, 1, f"No 12-month flips{since}." if prev_snap is not None
+                else "No previous run to compare.").font = xl.BOLD
+        row += 2
 
     if backtest_stats:
-        lines += ["## Backtest fingerprint (validation)", ""]
-        lines.append("| Lookback | Ann. return | Ann. vol | Sharpe | Hit rate | Months |")
-        lines.append("|---|---|---|---|---|---|")
-        for k in sorted(backtest_stats):
-            s = backtest_stats[k]
-            lines.append(f"| {k}m | {s['ann_return']:+.1%} | {s['ann_vol']:.1%} | "
-                         f"{s['sharpe']:.2f} | {s['hit_rate']:.0%} | {s['n_months']} |")
-        lines.append("")
+        bt = [{"k": f"{k}m", **backtest_stats[k]} for k in sorted(backtest_stats)]
+        xl.table(ws, bt, [("Backtest fingerprint", "k", None, None),
+                          ("Ann. return", "ann_return", None, "+0.0%;-0.0%"),
+                          ("Ann. vol", "ann_vol", None, "0.0%"), ("Sharpe", "sharpe", None, "0.00"),
+                          ("Hit rate", "hit_rate", None, "0%"), ("Months", "n_months", None, "0")],
+                 start=row, freeze=False)
+        row += len(bt) + 2
 
-    lines.append("_Strength is the trailing return in standard deviations of that same 12-month "
-                 "move, r / (sigma * sqrt(k/12)); |z| < 0.5 is marked as a coin-flip signal. "
-                 "Signals, not advice._")
+    xl.note(ws, row, "Reading it",
+            "Strength is the trailing 12-month return in standard deviations of that move, "
+            "r / (sigma * sqrt(k/12)); |z| < 0.5 is a coin-flip signal (amber rows). Stale "
+            "instruments (price older than 7 days) are excluded from weights (red rows). "
+            "Signals, not investment advice.", width_cols=6, height=60)
 
-    with open(md_path, "w") as f:
-        f.write("\n".join(lines))
-    return md_path, csv_path
+    recs = snap.sort_values(["asset_class", "name"]).to_dict("records")
+    xl.table(wb.create_sheet("Signals"), recs, COLUMNS,
+             fill=lambda r: xl.RED if r.get("stale") else xl.AMBER if r.get("weak") else None)
+
+    path = path_for(out_dir, asof)
+    wb.save(path)
+    return path

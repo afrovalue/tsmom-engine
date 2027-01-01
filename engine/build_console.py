@@ -14,8 +14,8 @@ Everything downstream follows from those:
     leverage                  = min(vol_target / vol, cap)
     weight                    = signal * leverage / N
 
-Writes reports/pages/console_data.json plus the two rendered pages.
-Called by engine/run.py; standalone:  python analytics/build_console.py
+Writes the two self-contained pages to reports/pages/ (the data is embedded in each).
+Called by engine/run.py; standalone:  python engine/build_console.py
 """
 
 from __future__ import annotations
@@ -27,8 +27,7 @@ import sys
 import numpy as np
 import pandas as pd
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.join(os.path.dirname(HERE), "engine"))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import paths  # noqa: E402
 import tsmom  # noqa: E402
 
@@ -43,12 +42,13 @@ def shrunk_correlation(rets: pd.DataFrame) -> pd.DataFrame:
     c = rets.corr(min_periods=CORR_MIN_OBS)
     keep = c.notna().sum() > len(c) * 0.5
     c = c.loc[keep, keep].fillna(0.0)
-    np.fill_diagonal(c.values, 1.0)
+    cv = c.to_numpy(copy=True)              # pandas 3 hands out read-only views
+    np.fill_diagonal(cv, 1.0)
 
-    off = c.values[~np.eye(len(c), dtype=bool)]
-    target = np.full(c.shape, float(np.mean(off)))
+    off = cv[~np.eye(len(cv), dtype=bool)]
+    target = np.full(cv.shape, float(np.mean(off)))
     np.fill_diagonal(target, 1.0)
-    m = (1 - SHRINK) * c.values + SHRINK * target
+    m = (1 - SHRINK) * cv + SHRINK * target
 
     vals, vecs = np.linalg.eigh(m)          # clip negative eigenvalues -> valid covariance basis
     if vals.min() < 1e-8:
@@ -67,9 +67,10 @@ def r6(x):
     return float(f"{float(x):.9g}")
 
 
-def main(px: pd.DataFrame | None = None, ins: pd.DataFrame | None = None,
-         r: pd.DataFrame | None = None):
-    """Standalone it reads the cache; run.py passes the prices (universe + execution
+def build_data(px: pd.DataFrame | None = None, ins: pd.DataFrame | None = None,
+               r: pd.DataFrame | None = None) -> dict:
+    """The data both pages embed (tests/audit.py also feeds it to the JS core).
+    Standalone it reads the cache; run.py passes the prices (universe + execution
     proxies, for order pricing) and returns it already holds, so nothing is recomputed."""
     ins = tsmom.load_instruments() if ins is None else ins
     px = tsmom.load_csv_cache() if px is None else px
@@ -128,7 +129,7 @@ def main(px: pd.DataFrame | None = None, ins: pd.DataFrame | None = None,
     risk_tk = [order[i] for i in risk_idx]
     C = corr.loc[risk_tk, risk_tk].round(4).values.tolist()
 
-    data = {
+    return {
         "asof": str(tsmom.last_session(px).date()),
         "month_end": str(midx.index[-1].date()),
         # two reference points: what the paper actually specifies (Eq. 5 is UNCAPPED), and
@@ -143,20 +144,21 @@ def main(px: pd.DataFrame | None = None, ins: pd.DataFrame | None = None,
         "risk_idx": risk_idx, "corr": C,
     }
 
+
+def main(px: pd.DataFrame | None = None, ins: pd.DataFrame | None = None,
+         r: pd.DataFrame | None = None):
+    data = build_data(px, ins, r)
     reports = paths.PAGES
     paths.ensure(reports)
-    jpath = os.path.join(reports, "console_data.json")
     blob = json.dumps(data, separators=(",", ":"))
-    with open(jpath, "w") as f:
-        f.write(blob)
 
-    core_path = os.path.join(HERE, "console_core.js")
+    core_path = os.path.join(paths.TEMPLATES, "console_core.js")
     core = open(core_path).read() if os.path.exists(core_path) else ""
 
     made = []
     for tpl_name, out_name in [("backtest_template.html", "backtest.html"),
                                ("console_template.html", "console.html")]:
-        tpl = os.path.join(HERE, tpl_name)
+        tpl = os.path.join(paths.TEMPLATES, tpl_name)
         if os.path.exists(tpl):
             with open(tpl) as f:
                 t = f.read()
@@ -166,8 +168,8 @@ def main(px: pd.DataFrame | None = None, ins: pd.DataFrame | None = None,
                 f.write(t.replace("/*__DATA__*/null", blob))
             made.append(out)
 
-    print(f"console data: {jpath}  ({len(blob)/1024:.0f} KB, "
-          f"{len(inst)} instruments x {len(data['dates'])} months)")
+    print(f"page data: {len(blob)/1024:.0f} KB embedded, "
+          f"{len(data['inst'])} instruments x {len(data['dates'])} months")
     for m in made:
         print(f"  rendered: {m}")
 

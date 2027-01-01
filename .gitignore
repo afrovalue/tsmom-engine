@@ -4,8 +4,15 @@ __pycache__/
 *.pyc
 *.webloc
 *.pdf
+*.tmp
+node_modules/
+.venv/
+
+# downloaded prices — rebuilt by the first Yahoo run
 data_cache/*
 !data_cache/.gitkeep
+
+# regenerated on every update, or ad hoc — not a record worth versioning
+reports/pages/
 reports/logs/
 reports/implementation/
-*.tmp

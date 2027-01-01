@@ -3,8 +3,8 @@
 # Double-click in Finder, or run ./start.command from a terminal.
 cd "$(dirname "$0")"
 DIR="$PWD"
-URL="http://127.0.0.1:8765/"
-PY=/opt/anaconda3/bin/python3
+URL="http://127.0.0.1:8769/"
+PY="$DIR/.venv/bin/python"          # project environment, see README
 [[ -x "$PY" ]] || PY="$(command -v python3)"
 
 if ! curl -s -o /dev/null --max-time 1 "$URL"; then
