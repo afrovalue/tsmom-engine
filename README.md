@@ -238,22 +238,22 @@ Per instrument: 3m / 6m / **12m** direction, whether the short lookbacks agree w
 - Yahoo continuous futures use crude roll adjustment — long-lookback returns are slightly distorted for markets in steep contango/backwardation (natural gas especially). Fine for signal direction; upgrade to a proper back-adjusted feed (Norgate/CSI/Bloomberg) if precision starts to matter.
 - The 40% per-instrument vol target is the paper's convention and implies real leverage (the paper notes ~5–20% margin capital). Scale `--vol-target` to your actual risk budget.
 - Per-instrument weights are capped at 5x (`MAX_UNIT_LEV`) — uncapped Eq. 5 demands 30x+ on low-vol instruments like 2Y notes.
-- Backtest fingerprint, 85 instruments, Feb 2006 → Aug 2026 (gross of costs):
+- Backtest fingerprint: Sharpe ratios to Dec 2026, gross of costs (the 12m column starts Feb 2006):
 
   | Universe | 3m | 6m | 12m |
   |---|---|---|---|
-  | All 85 | 0.34 | 0.41 | **0.26** |
-  | Excluding the 12 EM FX spot pairs | 0.30 | 0.36 | **0.19** |
-  | The original 43-name book | 0.25 | 0.23 | **0.15** |
+  | All 81 | 0.37 | 0.34 | **0.37** |
+  | Excluding the 12 EM FX spot pairs (69) | 0.32 | 0.29 | **0.33** |
 
-  Read the middle row as the conservative number: EM FX spot returns exclude the interest
-  differential, so the +0.07 of 12m Sharpe those 12 pairs add is partly an artefact of missing
-  carry, not skill. The genuine diversification gain from expanding the universe is
-  0.15 → 0.19. The paper's 1985–2009 Sharpe (~1 gross) reflects both cleaner data and a far
-  friendlier era for trend — do not expect to reproduce it here.
-- Rebalancing at $10M fills cleanly (5 zero-fills, 2.71× gross vs 2.78× target). At $1M the
-  same universe leaves 28 zero-fills and tracks far worse — check the blotter before assuming
-  a smaller book can run all 85 names.
+  Read the second row as the conservative number: EM FX spot returns exclude the interest
+  differential, so the +0.04 of 12m Sharpe those 12 pairs add is partly an artefact of missing
+  carry, not skill. With about 21 years of data the standard error on each Sharpe is roughly
+  0.2, so small differences between cells mean little. The paper's 1985–2009 Sharpe (~1 gross)
+  reflects both cleaner data and a far friendlier era for trend — do not expect to reproduce it
+  here.
+- Rebalancing at $10M fills cleanly on the 2026-12-31 signals (4 zero-fills, 2.67× gross vs
+  2.70× target). At $1M the same universe leaves 25 zero-fills and fills only 2.36× — check the
+  blotter before assuming a smaller book can run all 81 names.
 - Signals, not investment advice.
 
 ## Returns are computed between consecutive valid prices
